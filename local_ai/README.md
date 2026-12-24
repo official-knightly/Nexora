@@ -1,42 +1,7 @@
-# Offline Local Assistant
+# Searchbot chat package
 
-This is a small offline chatbot project built with Python's standard library. It trains a multinomial Naive Bayes text classifier from `data/intents.json`, saves the model to `data/model.json`, and can use Windows' built-in speech recognition and speech synthesis.
+Use the installable `searchbot` command for chat, training, and Google/Gemini fallback. See the repository README for installation and commands.
 
-It is **not GPT**: it does not generate open-ended language or know facts beyond its local examples and built-in features. The OpenAI Python package is intentionally not included because it is only a client for OpenAI's hosted service and requires an API key and internet access.
+The local classifier is a small Naive Bayes intent model, not a GPT-style language model. On first run, the bundled `data/intents.json` is copied to the user's writable application data folder; edit that copy and run `searchbot train`. The trained model cache is kept beside the user's training data. Unrecognized or time-sensitive questions can be researched with Google and sent to Gemini through the user's manually signed-in Chrome profile.
 
-## Run
-
-From the workspace folder:
-
-```powershell
-py -3 -m local_ai
-```
-
-Start with microphone input and spoken replies:
-
-```powershell
-py -3 -m local_ai --voice
-```
-
-Voice uses the installed Windows `System.Speech` recognizer and voices. Speech input needs a working microphone and the installed recognizer supports English (US) on this computer. If voice input is unavailable, the app switches back to typed input.
-
-## Train it with local data
-
-Edit `data/intents.json`. Add a new intent with a unique `tag`, several varied `examples`, and one or more `responses`. Retrain with:
-
-```powershell
-py -3 -m local_ai --train
-```
-
-The assistant also detects changes to the training file and retrains the local model on the next launch. `/train` retrains during a chat.
-
-## Chat commands
-
-- `/help` shows commands.
-- `/voice` switches to microphone input and spoken replies.
-- `/text` switches to typed input.
-- `/speak on` and `/speak off` control spoken replies in text mode.
-- `/train` retrains from the local examples.
-- `/quit` exits.
-
-Basic arithmetic is evaluated locally with a restricted parser; Python expressions and arbitrary code are never evaluated.
+Voice input and output use Windows' built-in `System.Speech` APIs. No OpenAI API key or third-party speech package is used.

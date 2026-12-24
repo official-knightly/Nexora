@@ -77,6 +77,14 @@ class LocalAssistantTests(unittest.TestCase):
         self.assertNotEqual(assistant.model["data_hash"], old_hash)
         self.assertEqual(assistant.model["document_count"], 10)
 
+    def test_live_topics_are_left_for_web_research(self):
+        package_data = Path(__file__).resolve().parents[1] / "data" / "intents.json"
+        assistant = LocalAssistant(package_data, self.model_path)
+
+        self.assertIsNone(assistant.answer_locally("what is the weather"))
+        self.assertIsNone(assistant.answer_locally("latest news today"))
+        self.assertIsNotNone(assistant.answer_locally("what is today's date"))
+
 
 if __name__ == "__main__":
     unittest.main()
