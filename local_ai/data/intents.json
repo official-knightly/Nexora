@@ -1,0 +1,246 @@
+{
+  "fallback_responses": [
+    "I don't know that yet. Add examples to the local training data and run /train.",
+    "I'm a small offline assistant, so I may not know that. Try rephrasing or add local training examples.",
+    "I couldn't confidently match that to what I learned. I don't have live web access."
+  ],
+  "intents": [
+    {
+      "tag": "greeting",
+      "examples": [
+        "hello",
+        "hi there",
+        "hey",
+        "good morning",
+        "good afternoon",
+        "good evening",
+        "hello assistant",
+        "howdy"
+      ],
+      "responses": [
+        "Hey! What would you like to talk about?",
+        "Hi there. How can I help?",
+        "Hello! Ask me something or try a quick calculation."
+      ]
+    },
+    {
+      "tag": "farewell",
+      "examples": [
+        "goodbye",
+        "see you later",
+        "talk to you later",
+        "bye for now",
+        "I am leaving",
+        "catch you later",
+        "have a good day",
+        "see you"
+      ],
+      "responses": [
+        "Goodbye!",
+        "See you next time.",
+        "Take care!"
+      ]
+    },
+    {
+      "tag": "gratitude",
+      "examples": [
+        "thank you",
+        "thanks a lot",
+        "I appreciate it",
+        "that was helpful",
+        "thanks for helping",
+        "you helped me",
+        "many thanks",
+        "that solved it"
+      ],
+      "responses": [
+        "You're welcome!",
+        "Glad I could help.",
+        "Any time."
+      ]
+    },
+    {
+      "tag": "identity",
+      "examples": [
+        "who are you",
+        "what is your name",
+        "tell me about yourself",
+        "are you a person",
+        "what should I call you",
+        "who am I talking to",
+        "are you human",
+        "what are you"
+      ],
+      "responses": [
+        "I'm a small offline assistant running on this computer.",
+        "I'm a local chatbot trained on the examples in my data folder. I'm not a person or a GPT-sized model.",
+        "You can call me Local Assistant. I work without an online AI service."
+      ]
+    },
+    {
+      "tag": "capabilities",
+      "examples": [
+        "what can you do",
+        "how can you help me",
+        "what are your features",
+        "what do you know how to do",
+        "show me your abilities",
+        "can you do math",
+        "can you speak",
+        "what tasks can you handle"
+      ],
+      "responses": [
+        "I can chat about a few topics from my local training data, answer the time and date, and do basic arithmetic.",
+        "I work offline. I can classify familiar messages, speak with Windows speech, and solve simple arithmetic.",
+        "Try a greeting, ask for the time, or type 'calculate 12 * 8'. Add examples to my training file to teach more intents."
+      ]
+    },
+    {
+      "tag": "help",
+      "examples": [
+        "help me",
+        "how do I use this",
+        "show the commands",
+        "what commands are available",
+        "how do I switch to voice",
+        "how can I train you",
+        "give me instructions",
+        "how does this work"
+      ],
+      "responses": [
+        "Use /help for commands, /voice for microphone input, /text to type, and /train after editing the local examples.",
+        "You can type a message, use /voice to speak, or ask a basic arithmetic question. Use /quit to exit.",
+        "Add example phrases and replies to local_ai/data/intents.json, then run /train."
+      ]
+    },
+    {
+      "tag": "time",
+      "examples": [
+        "what time is it",
+        "tell me the time",
+        "current local time",
+        "do you know the time",
+        "what is the time now",
+        "time please"
+      ],
+      "responses": [
+        "I can check the local clock."
+      ]
+    },
+    {
+      "tag": "date",
+      "examples": [
+        "what is today's date",
+        "tell me today's date",
+        "what day is it",
+        "what is the date today",
+        "current date",
+        "which day is today"
+      ],
+      "responses": [
+        "I can check the local date."
+      ]
+    },
+    {
+      "tag": "joke",
+      "examples": [
+        "tell me a joke",
+        "make me laugh",
+        "say something funny",
+        "do you know a joke",
+        "tell a funny story",
+        "give me a quick joke"
+      ],
+      "responses": [
+        "Why did the computer go to the doctor? It had a virus.",
+        "Why was the computer cold? It left its Windows open.",
+        "I told my laptop a joke. It needed a moment to process it."
+      ]
+    },
+    {
+      "tag": "mood",
+      "examples": [
+        "how are you",
+        "how are you doing",
+        "are you feeling okay",
+        "how is your day",
+        "are you happy",
+        "what are you feeling"
+      ],
+      "responses": [
+        "I'm running locally and ready to help.",
+        "Doing fine for a small offline program. How are you?",
+        "I don't have feelings, but I'm ready to chat."
+      ]
+    },
+    {
+      "tag": "machine_learning",
+      "examples": [
+        "what is machine learning",
+        "explain machine learning",
+        "how does a classifier learn",
+        "what is a training example",
+        "how do you train a model",
+        "what is a naive bayes classifier",
+        "explain text classification",
+        "how does your training work"
+      ],
+      "responses": [
+        "Machine learning finds patterns in examples and uses them to make predictions on new inputs.",
+        "This assistant uses a multinomial Naive Bayes text classifier. It learns word counts for each intent from the local examples.",
+        "Training here means counting words in labeled example phrases. It is a small educational model, not a large language model."
+      ]
+    },
+    {
+      "tag": "learning",
+      "examples": [
+        "can I teach you",
+        "how can I add training data",
+        "learn a new topic",
+        "can you learn from examples",
+        "how do I teach a new intent",
+        "can you remember new things",
+        "add more examples to your data",
+        "how do I improve the classifier"
+      ],
+      "responses": [
+        "Edit local_ai/data/intents.json with a new intent, example phrases, and responses, then run /train.",
+        "I only learn when you update the local training file and retrain. I don't automatically learn from the conversation.",
+        "Add several varied example phrases to an intent in the data file, then use /train to rebuild my local model."
+      ]
+    },
+    {
+      "tag": "offline_limits",
+      "examples": [
+        "can you search the internet",
+        "do you have live information",
+        "are you connected to the web",
+        "can you tell me current news",
+        "do you use an online service",
+        "can you answer anything",
+        "are you as smart as gpt",
+        "what are your limitations"
+      ],
+      "responses": [
+        "I work offline and don't have live web access. My answers come from local training examples and a few built-in features.",
+        "I'm not GPT-level. I use a small local classifier and fixed responses, so I can misunderstand unfamiliar questions.",
+        "I don't use an online AI API. For new topics, add local examples or use a different model that has the needed knowledge."
+      ]
+    },
+    {
+      "tag": "weather",
+      "examples": [
+        "what is the weather",
+        "will it rain today",
+        "is it sunny outside",
+        "tell me the temperature",
+        "what is the forecast",
+        "is it cold today"
+      ],
+      "responses": [
+        "I can't check live weather while offline. You can connect a weather data source later if you want current forecasts.",
+        "I don't have current weather data in this offline version."
+      ]
+    }
+  ]
+}
