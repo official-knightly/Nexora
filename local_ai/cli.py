@@ -7,6 +7,7 @@ from main import research as google_research
 from .chatbot import LocalAssistant
 from .gemini_web import GeminiWebClient, GeminiWebError
 from .learning import LocalKnowledge
+from .llm import LocalLLM, LLMUnavailable
 from .voice import VoiceError, listen_once, speak
 
 
@@ -40,6 +41,7 @@ class SearchBot:
         self.researcher = researcher or google_research
         self.gemini_factory = gemini_factory or GeminiWebClient
         self.knowledge = knowledge or LocalKnowledge()
+        self.llm = LocalLLM()
         self.gemini = None
         self.last_remote_answer = None
 
@@ -53,6 +55,11 @@ class SearchBot:
             if local_answer is not None:
                 return "Local", local_answer
 
+        if not force_research and self.llm.available:
+            try:
+                return "Local LLM", self.llm.answer(question)
+            except LLMUnavailable as error:
+                print(f"Local LLM unavailable: {error}")
         self.last_remote_answer = None
         print("Not confident from local training; searching Google and asking Gemini...")
 
