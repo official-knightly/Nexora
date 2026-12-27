@@ -53,6 +53,7 @@ class SearchBot:
             if local_answer is not None:
                 return "Local", local_answer
 
+        self.last_remote_answer = None
         print("Not confident from local training; searching Google and asking Gemini...")
 
         # Keep browser startup inside the guarded block. Chrome may be missing,
