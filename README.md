@@ -1,10 +1,10 @@
 # Searchbot CLI
 
-Searchbot is a terminal chatbot that answers familiar intents locally, then uses Google research and the Gemini website when it needs current or unfamiliar information. The original standalone research program remains at `main.py`.
+Searchbot is an offline-first terminal assistant. Familiar questions are answered by its local Python model. When the model is unsure, Searchbot researches the question with Google and asks Gemini through the Gemini website in Chrome.
 
 ## Install
 
-From a clone of this repository, run:
+Clone the repository, open a terminal in its folder, and run:
 
 ```powershell
 py -3 -m pip install .
@@ -12,7 +12,7 @@ py -3 -m pip install .
 
 This installs the `searchbot` command. Selenium is the only Python runtime dependency.
 
-## Use
+## Run
 
 ```powershell
 searchbot
@@ -20,21 +20,43 @@ searchbot --voice
 searchbot ask "what is machine learning"
 searchbot research "latest space launch"
 searchbot train
+searchbot teach --question "What is my project called?" --answer "Searchbot"
 ```
 
-In chat, use `/research <query>` to force web research, `/train` to retrain, `/voice` for speech, and `/quit` to exit. If a question is not confidently handled by local training, Searchbot opens Google in Chrome, collects source excerpts, and asks Gemini to answer with citations. Known local questions do not open a browser.
+In chat, use:
 
-The first research request may require you to sign in to Google in the opened Chrome window. Searchbot uses a dedicated persistent Chrome profile under your local application data and never asks for or reads your Google password. Gemini UI changes, sign-in requirements, or verification screens can interrupt browser automation; it does not bypass them. Web search and Gemini require internet access.
+- `/help` for all commands.
+- `/research <question>` to force Google research and Gemini.
+- `/teach <question> => <answer>` to save a fact locally.
+- `/remember` to save the last Gemini answer for future offline use.
+- `/train` to rebuild the local intent model.
+- `/status` to see the local training and saved-knowledge counts.
+- `/voice`, `/text`, and `/speak on|off` for speech controls.
+- `/quit` to exit.
 
-## Local training and voice
+## Local learning and automatic training
 
-The bundled starter data is `local_ai/data/intents.json`. On first run Searchbot copies it to the user's writable application-data folder (`%LOCALAPPDATA%\\Searchbot\\intents.json` on Windows). Add varied examples and responses there, then run `searchbot train`. The classifier and local replies use Python's standard library. Voice uses the built-in Windows `System.Speech` APIs; microphone input depends on an installed recognizer and working microphone.
+The starter training file is `local_ai/data/intents.json`. On first run, Searchbot copies it to the user's writable application-data folder (`%LOCALAPPDATA%\\Searchbot\\intents.json` on Windows). The local model trains automatically on first launch and retrains when it detects that the training file has changed.
 
-The local model is a small Naive Bayes intent classifier, not GPT. The OpenAI client is not included. Gemini runs through its website in the user's browser session.
+Searchbot also keeps user-taught question-and-answer entries in a local `knowledge.json` file. Use `/teach` to add a verified answer or `/remember` to keep the most recent Gemini answer. The local knowledge index updates immediately after saving, so saved answers can be retrieved without opening a browser. Online answers are not silently saved as facts.
+
+The classifier is a small Naive Bayes intent model, not a GPT-sized language model. Its training and knowledge files remain on the computer.
+
+## Gemini browser fallback
+
+When a question is unfamiliar, low-confidence, or needs current information, Searchbot opens Google in Chrome, gathers source excerpts, and sends the question and those excerpts to Gemini through the normal Gemini website. It does not use the Gemini API or require a Gemini API key. Searchbot does not use the OpenAI API or require an OpenAI API key.
+
+The first request may require you to sign in to Google in the opened Chrome window. Searchbot uses a dedicated persistent Chrome profile under the user's local application data; it does not ask for or read your Google password. Browser verification screens, sign-in requirements, or Gemini website changes can interrupt automation. Searchbot does not bypass those checks. If Gemini cannot be opened, it attempts to return the Google research it can gather.
+
+Web research and Gemini require an internet connection and an installed Chrome browser.
+
+## Voice
+
+Voice input and output use the built-in Windows `System.Speech` APIs. Microphone input depends on an installed recognizer and a working microphone. Voice mode is currently Windows-only.
 
 ## Existing research script
 
-Run the standalone Google/source researcher directly with:
+The original standalone researcher remains at `main.py`:
 
 ```powershell
 py -3 main.py "who invented the telephone"
