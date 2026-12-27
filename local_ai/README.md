@@ -1,7 +1,9 @@
-# Searchbot chat package
+# Searchbot local AI package
 
-Use the installable `searchbot` command for chat, training, and Google/Gemini fallback. See the repository README for installation and commands.
+The installable `searchbot` command provides an offline-first CLI with local intent classification, user-approved local knowledge, and an optional Google/Gemini browser fallback. See the repository README for installation and commands.
 
-The local classifier is a small Naive Bayes intent model, not a GPT-style language model. On first run, the bundled `data/intents.json` is copied to the user's writable application data folder; edit that copy and run `searchbot train`. The trained model cache is kept beside the user's training data. Unrecognized or time-sensitive questions can be researched with Google and sent to Gemini through the user's manually signed-in Chrome profile.
+The local classifier is a small Naive Bayes model, not a GPT-style language model. On first run, the bundled `data/intents.json` is copied to the user's writable application-data folder. The classifier trains automatically when it first starts and retrains when that training file changes.
 
-Voice input and output use Windows' built-in `System.Speech` APIs. No OpenAI API key or third-party speech package is used.
+Use `/teach <question> => <answer>` to add a verified local fact, or `/remember` to save the last Gemini answer. Those entries are kept in a local `knowledge.json` file and become searchable immediately. Remote answers are not saved automatically.
+
+Unrecognized or time-sensitive questions are researched with Google and passed to Gemini through the user's manually signed-in Chrome browser. No Gemini or OpenAI API key is required. Voice input and output use Windows' built-in `System.Speech` APIs.
