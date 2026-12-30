@@ -5,6 +5,7 @@ import math
 import random
 from pathlib import Path
 from tokenizer import Tokenizer
+from tensor import matmul
 
 
 class Value:
@@ -105,7 +106,7 @@ class Nexora:
 
     @staticmethod
     def linear(x, w):
-        return [sum(x[i]*w[i][j] for i in range(len(x))) for j in range(len(w[0]))]
+        return matmul([x], w)[0]
 
     @staticmethod
     def norm(x, gain, bias):
@@ -141,8 +142,8 @@ class Nexora:
             x = out
         return self.linear(x[-1], self.output)
 
-    def train(self, text, epochs=1, lr=0.01):
-        if len(text)<2 or epochs<1 or lr<=0:
+    def train(self, text, epochs=1, lr=0.01, batch_size=1):
+        if len(text)<2 or epochs<1 or lr<=0 or batch_size<1:
             raise ValueError("Invalid training data or settings.")
         tokens = self.tokenizer.encode(text)
         if len(tokens) < 2:
@@ -152,15 +153,20 @@ class Nexora:
         step = 0
         for epoch in range(epochs):
             loss = 0.
-            for i in range(1,len(tokens)):
-                logits = self.forward(tokens[max(0,i-self.context):i])
-                p = softmax(logits)
-                objective = p[tokens[i]].log()*-1
-                loss += objective.x
-                objective.backward()
+            for start in range(1, len(tokens), batch_size):
+                end = min(start + batch_size, len(tokens))
+                grads = [0.] * len(self.params)
+                for i in range(start, end):
+                    logits = self.forward(tokens[max(0,i-self.context):i])
+                    p = softmax(logits)
+                    objective = p[tokens[i]].log()*-1
+                    loss += objective.x
+                    objective.backward()
+                    for j, param in enumerate(self.params):
+                        grads[j] += param.grad / (end-start)
                 step += 1
                 for j, param in enumerate(self.params):
-                    g = max(-1., min(1., param.grad))
+                    g = max(-1., min(1., grads[j]))
                     m[j] = 0.9*m[j] + 0.1*g
                     v[j] = 0.999*v[j] + 0.001*g*g
                     param.x -= lr*(m[j]/(1-0.9**step))/(math.sqrt(v[j]/(1-0.999**step))+1e-8)
@@ -202,6 +208,7 @@ def main():
     train = sub.add_parser("train")
     train.add_argument("text")
     train.add_argument("--vocab-size",type=int,default=256)
+    train.add_argument("--batch-size",type=int,default=1)
     train.add_argument("--epochs",type=int,default=1)
     train.add_argument("--hidden",type=int,default=8)
     train.add_argument("--context",type=int,default=8)
@@ -221,7 +228,7 @@ def main():
             tokenizer = Tokenizer.train(text, args.vocab_size)
             model = Nexora(tokenizer.vocab,args.hidden,args.context,args.heads,args.layers)
             model.tokenizer = tokenizer
-            model.train(text,args.epochs,args.lr)
+            model.train(text,args.epochs,args.lr,args.batch_size)
             model.save(args.checkpoint)
         else:
             print(Nexora.load(args.checkpoint).generate(args.prompt,args.length,args.temperature))
