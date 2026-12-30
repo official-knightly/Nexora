@@ -1,6 +1,4 @@
 __pycache__/
-*.py[cod]
-build/
-dist/
-*.egg-info/
-local_ai/data/model.json
+*.pyc
+nexora.json
+.venv/
