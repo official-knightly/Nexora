@@ -20,5 +20,13 @@ Vocabulary size must cover all distinct training characters. Prompts must use ch
 
 This is an experimental small model, not a Qwen-class assistant. Pure Python scalar operations are slow; training is single-example and has no tensor batching or GPU acceleration. Use a small, legally usable dataset first. Larger settings cost more memory and CPU. Adam improves optimization but does not guarantee faster wall-clock training.
 
+## CPU matrix backend and training batches
+`tensor.py` provides a rectangular CPU reference matrix multiplication used by the model. `--batch-size` accumulates gradients over examples before each Adam update; it is not vectorized tensor batching. Scalar autodiff remains the bottleneck.
+
+```sh
+python nexora.py train training.txt --batch-size 4 --epochs 1
+python -m unittest discover -s tests
+```
+
 ## Next
-Batched tensor operations, efficient kernels, dataset loading, evaluation and larger-scale training.
+Vectorized tensor operations and backward kernels, efficient batching, dataset loading, evaluation and larger-scale training. GPU acceleration is not implemented.
