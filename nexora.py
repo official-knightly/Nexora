@@ -35,6 +35,10 @@ class Value:
     def log(self):
         return Value(math.log(self.x), ((self, 1/self.x),))
 
+    def rsqrt(self):
+        y = self.x ** -0.5
+        return Value(y, ((self, -0.5 * self.x ** -1.5),))
+
     def tanh(self):
         y = math.tanh(self.x)
         return Value(y, ((self, 1-y*y),))
@@ -89,18 +93,36 @@ class Nexora:
         for _ in range(layers):
             self.blocks.append([matrix(hidden, hidden) for _ in range(4)] +
                                [matrix(hidden, 2*hidden), matrix(2*hidden, hidden)])
+        self.norms = [(matrix(1, hidden)[0], matrix(1, hidden)[0],
+                       matrix(1, hidden)[0], matrix(1, hidden)[0]) for _ in range(layers)]
+        for norms in self.norms:
+            norms[0][:] = norms[0]  # initialized below without replacing parameters
+            for j in range(hidden):
+                norms[0][j].x = norms[2][j].x = 1.
+                norms[1][j].x = norms[3][j].x = 0.
         self.output = matrix(hidden, len(chars))
 
     @staticmethod
     def linear(x, w):
         return [sum(x[i]*w[i][j] for i in range(len(x))) for j in range(len(w[0]))]
 
+    @staticmethod
+    def norm(x, gain, bias):
+        mean = sum(x) * (1 / len(x))
+        centered = [v-mean for v in x]
+        variance = sum(v*v for v in centered) * (1 / len(x))
+        scale = (variance + 1e-5).rsqrt()
+        return [v*scale*g+b for v,g,b in zip(centered,gain,bias)]
+
     def forward(self, tokens):
         tokens = tokens[-self.context:]
         x = [[a+b for a,b in zip(self.token[t], self.position[i])] for i,t in enumerate(tokens)]
         d = self.hidden // self.heads
-        for wq,wk,wv,wo,w1,w2 in self.blocks:
-            q,k,v = ([self.linear(row,w) for row in x] for w in (wq,wk,wv))
+        for block, norms in zip(self.blocks, self.norms):
+            wq,wk,wv,wo,w1,w2 = block
+            g1,b1,g2,b2 = norms
+            normalized = [self.norm(row,g1,b1) for row in x]
+            q,k,v = ([self.linear(row,w) for row in normalized] for w in (wq,wk,wv))
             out = []
             for i in range(len(x)):
                 joined = []
@@ -113,7 +135,7 @@ class Nexora:
                                   for j in range(start,start+d))
                 att = self.linear(joined, wo)
                 residual = [a+b for a,b in zip(x[i], att)]
-                ff = self.linear([a.tanh() for a in self.linear(residual,w1)], w2)
+                ff = self.linear([a.tanh() for a in self.linear(self.norm(residual,g2,b2),w1)], w2)
                 out.append([a+b for a,b in zip(residual,ff)])
             x = out
         return self.linear(x[-1], self.output)
@@ -146,14 +168,14 @@ class Nexora:
         return ''.join(self.chars[t] for t in tokens)
 
     def save(self, path):
-        Path(path).write_text(json.dumps(dict(version=2, chars=self.chars, hidden=self.hidden,
+        Path(path).write_text(json.dumps(dict(version=3, chars=self.chars, hidden=self.hidden,
             context=self.context, heads=self.heads, layers=self.layers,
             weights=[p.x for p in self.params])), encoding="utf-8")
 
     @classmethod
     def load(cls, path):
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        if data.get("version") != 2:
+        if data.get("version") != 3:
             raise ValueError("Incompatible checkpoint; retrain with this version.")
         model = cls(data["chars"],data["hidden"],data["context"],data["heads"],data["layers"])
         if len(model.params)!=len(data["weights"]):
