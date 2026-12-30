@@ -4,6 +4,7 @@ import json
 import math
 import random
 from pathlib import Path
+from tokenizer import Tokenizer
 
 
 class Value:
@@ -80,6 +81,7 @@ class Nexora:
         if not chars or hidden < 1 or context < 1 or heads < 1 or hidden % heads or layers < 1:
             raise ValueError("Invalid model dimensions; hidden must be divisible by heads.")
         self.chars, self.ids = chars, {c:i for i,c in enumerate(chars)}
+        self.tokenizer = Tokenizer(chars)
         self.hidden, self.context, self.heads, self.layers = hidden, context, heads, layers
         self.rng = random.Random(seed)
         self.params = []
@@ -141,9 +143,14 @@ class Nexora:
         return self.linear(x[-1], self.output)
 
     def train(self, text, epochs=1, lr=0.01):
-        if len(text)<2 or epochs<1 or lr<=0 or any(c not in self.ids for c in text):
+        if len(text)<2 or epochs<1 or lr<=0:
             raise ValueError("Invalid training data or settings.")
-        tokens = [self.ids[c] for c in text]
+        tokens = self.tokenizer.encode(text)
+        if len(tokens) < 2:
+            raise ValueError('Need at least two tokens')
+        m = [0.] * len(self.params)
+        v = [0.] * len(self.params)
+        step = 0
         for epoch in range(epochs):
             loss = 0.
             for i in range(1,len(tokens)):
@@ -152,32 +159,37 @@ class Nexora:
                 objective = p[tokens[i]].log()*-1
                 loss += objective.x
                 objective.backward()
-                for param in self.params:
-                    param.x -= lr*max(-1.,min(1.,param.grad))
+                step += 1
+                for j, param in enumerate(self.params):
+                    g = max(-1., min(1., param.grad))
+                    m[j] = 0.9*m[j] + 0.1*g
+                    v[j] = 0.999*v[j] + 0.001*g*g
+                    param.x -= lr*(m[j]/(1-0.9**step))/(math.sqrt(v[j]/(1-0.999**step))+1e-8)
             print(f"epoch {epoch+1}: loss {loss/(len(tokens)-1):.4f}")
 
     def generate(self, prompt, length=100, temperature=1.):
-        if not prompt or any(c not in self.ids for c in prompt) or temperature<=0 or length<0:
+        if not prompt or temperature<=0 or length<0:
             raise ValueError("Prompt must use training characters; invalid generation settings.")
-        tokens = [self.ids[c] for c in prompt]
+        tokens = self.tokenizer.encode(prompt)
         for _ in range(length):
             logits = self.forward(tokens)
             peak = max(v.x for v in logits)
             weights = [math.exp((v.x-peak)/temperature) for v in logits]
             tokens.append(self.rng.choices(range(len(weights)), weights=weights)[0])
-        return ''.join(self.chars[t] for t in tokens)
+        return self.tokenizer.decode(tokens)
 
     def save(self, path):
-        Path(path).write_text(json.dumps(dict(version=3, chars=self.chars, hidden=self.hidden,
+        Path(path).write_text(json.dumps(dict(version=4, chars=self.chars, merges=self.tokenizer.merges, hidden=self.hidden,
             context=self.context, heads=self.heads, layers=self.layers,
             weights=[p.x for p in self.params])), encoding="utf-8")
 
     @classmethod
     def load(cls, path):
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        if data.get("version") != 3:
+        if data.get("version") != 4:
             raise ValueError("Incompatible checkpoint; retrain with this version.")
         model = cls(data["chars"],data["hidden"],data["context"],data["heads"],data["layers"])
+        model.tokenizer = Tokenizer(data['chars'], data['merges'])
         if len(model.params)!=len(data["weights"]):
             raise ValueError("Invalid checkpoint size.")
         for p,w in zip(model.params,data["weights"]):
@@ -190,6 +202,7 @@ def main():
     sub = parser.add_subparsers(dest="command",required=True)
     train = sub.add_parser("train")
     train.add_argument("text")
+    train.add_argument("--vocab-size",type=int,default=256)
     train.add_argument("--epochs",type=int,default=1)
     train.add_argument("--hidden",type=int,default=8)
     train.add_argument("--context",type=int,default=8)
@@ -206,7 +219,9 @@ def main():
     try:
         if args.command=="train":
             text = Path(args.text).read_text(encoding="utf-8")
-            model = Nexora(sorted(set(text)),args.hidden,args.context,args.heads,args.layers)
+            tokenizer = Tokenizer.train(text, args.vocab_size)
+            model = Nexora(tokenizer.vocab,args.hidden,args.context,args.heads,args.layers)
+            model.tokenizer = tokenizer
             model.train(text,args.epochs,args.lr)
             model.save(args.checkpoint)
         else:
