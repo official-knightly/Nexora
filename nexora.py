@@ -98,7 +98,6 @@ class Nexora:
         self.norms = [(matrix(1, hidden)[0], matrix(1, hidden)[0],
                        matrix(1, hidden)[0], matrix(1, hidden)[0]) for _ in range(layers)]
         for norms in self.norms:
-            norms[0][:] = norms[0]  # initialized below without replacing parameters
             for j in range(hidden):
                 norms[0][j].x = norms[2][j].x = 1.
                 norms[1][j].x = norms[3][j].x = 0.
