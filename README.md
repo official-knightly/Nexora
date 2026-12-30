@@ -30,3 +30,15 @@ python -m unittest discover -s tests
 
 ## Next
 Vectorized tensor operations and backward kernels, efficient batching, dataset loading, evaluation and larger-scale training. GPU acceleration is not implemented.
+
+## Training and evaluation
+Use `--batch-size 4` for gradient accumulation (not vectorized tensor batching).
+The reference tensor module uses Python lists and scalar autodiff; it is not a GPU backend.
+
+```sh
+python nexora.py train training.txt --batch-size 4
+python evaluation.py nexora.json heldout.txt
+python -m unittest test_nexora
+```
+
+Evaluation reports next-token loss, perplexity and accuracy. Use separate held-out text with characters covered by the training vocabulary. Tests are provided; run them locally to verify your environment.
