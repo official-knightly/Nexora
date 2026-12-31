@@ -1,5 +1,7 @@
 # Nexora AI
 
+**Version:** 0.7.0
+
 A from-scratch experimental causal transformer in pure Python (3.10+). No pretrained weights, external AI APIs or third-party ML libraries. The CLI remains separate from the brain.
 
 ## Brain
