@@ -11,7 +11,7 @@ from tokenizer import Tokenizer
 class TensorTransformerTests(unittest.TestCase):
     def setUp(self):
         self.text = "abababab"
-        self.tokenizer = Tokenizer.train(self.text, 8)
+        self.tokenizer = Tokenizer.train(self.text, 2)
 
     def make_model(self):
         model = Nexora(self.tokenizer.vocab, hidden=4, context=3, heads=2, layers=1)
