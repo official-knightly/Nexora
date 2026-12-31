@@ -23,7 +23,11 @@ def main():
     g.add_argument("prompt")
     g.add_argument("--length",type=int,default=100)
     g.add_argument("--temperature",type=float,default=1.)
-    for p in (t,g):
+    b = sub.add_parser("benchmark")
+    b.add_argument("prompt")
+    b.add_argument("--steps",type=int,default=100)
+    b.add_argument("--warmup",type=int,default=5)
+    for p in (t,g,b):
         p.add_argument("--checkpoint",default="nexora.json")
     args = parser.parse_args()
     try:
@@ -44,8 +48,12 @@ def main():
                 args.warmup_steps, args.min_lr,
                 validation_text=validation_text, checkpoint_path=args.checkpoint,
             )
-        else:
+        elif args.command == "generate":
             print(Nexora.load(args.checkpoint).generate(args.prompt,args.length,args.temperature))
+        else:
+            from nexora.inference.benchmark import benchmark_inference
+            model = Nexora.load(args.checkpoint)
+            print(benchmark_inference(model, args.prompt, steps=args.steps, warmup=args.warmup))
     except (ValueError,OSError,KeyError) as exc:
         parser.error(str(exc))
 
