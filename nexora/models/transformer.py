@@ -225,15 +225,24 @@ class Nexora:
 
             print(f"epoch {epoch + 1}: loss {epoch_loss / steps_per_epoch:.4f}")
 
+    def new_cache(self):
+        """Create an inference-only KV cache. Rebuilds on weight changes or window rollover."""
+        return KVCache(self)
+
     def generate(self, prompt, length=100, temperature=1.0):
         if not prompt or not math.isfinite(temperature) or temperature <= 0 or length < 0:
             raise ValueError("Prompt must use training characters; invalid generation settings.")
         tokens = self.tokenizer.encode(prompt)
-        for _ in range(length):
-            logits = self.forward(tokens[-self.context:])
+        cache = self.new_cache() if self.architecture == "modern" else None
+        if cache is not None:
+            cache.prefill(tokens[-self.context:])
+        for step in range(length):
+            logits = cache.logits if cache is not None else self.forward(tokens[-self.context:])
             peak = max(logits.data)
             probabilities = [math.exp((value - peak) / temperature) for value in logits.data]
             tokens.append(self.rng.choices(range(len(probabilities)), weights=probabilities)[0])
+            if cache is not None and step + 1 < length:
+                cache.append(tokens[-1])
         return self.tokenizer.decode(tokens)
 
     def save(self, path):
@@ -255,3 +264,73 @@ class Nexora:
         model.tokenizer = Tokenizer(data["chars"], data["merges"])
         model._set_weights(data["weights"])
         return model
+
+
+class KVCache:
+    """Single-sequence inference cache for the modern architecture.
+
+    Cache contents are invalidated when weights change. At context rollover the
+    window is recomputed, matching uncached sliding-window generation exactly.
+    """
+    def __init__(self, model):
+        if model.architecture != "modern":
+            raise ValueError("KV cache requires the modern architecture")
+        self.model = model
+        self.tokens = []
+        self.layers = [[] for _ in model.blocks]
+        self.logits = None
+        self._weights = None
+
+    def prefill(self, tokens):
+        tokens = list(tokens)
+        if not tokens:
+            raise ValueError("Cache requires at least one token")
+        self.tokens = []
+        self.layers = [[] for _ in self.model.blocks]
+        self.logits = None
+        self._weights = tuple(self.model.weights)
+        for token in tokens[-self.model.context:]:
+            self._step(token)
+        return self.logits
+
+    def append(self, token):
+        if type(token) is not int or not 0 <= token < len(self.model.chars):
+            raise ValueError("Invalid token")
+        if self._weights != tuple(self.model.weights) or len(self.tokens) >= self.model.context:
+            return self.prefill(self.tokens + [token])
+        self._step(token)
+        return self.logits
+
+    def _step(self, token):
+        m = self.model
+        if type(token) is not int or not 0 <= token < len(m.chars):
+            raise ValueError("Invalid token")
+        pos = len(self.tokens)
+        x = m.token.gather_rows([token])
+        width = m.hidden // m.heads
+        for i, (block, norms) in enumerate(zip(m.blocks, m.norms)):
+            wq, wk, wv, wo, w1, w2, wg = block
+            gain1, gain2 = norms
+            n = x.rms_norm_rows(gain1)
+            q = (n @ wq).rope([pos], m.heads).data
+            k = (n @ wk).rope([pos], m.heads).data
+            v = (n @ wv).data
+            self.layers[i].append((k[:], v[:]))
+            attended = []
+            for h in range(m.heads):
+                start = h * width
+                scores = [sum(q[start+j] * key[start+j] for j in range(width)) / math.sqrt(width)
+                          for key, _ in self.layers[i]]
+                peak = max(scores)
+                probs = [math.exp(s - peak) for s in scores]
+                total = sum(probs)
+                attended.extend(sum(p * value[start+j] for p, (_, value) in zip(probs, self.layers[i])) / total
+                                for j in range(width))
+            residual = x + Tensor._make((1, m.hidden), attended) @ wo
+            n = residual.rms_norm_rows(gain2)
+            x = residual + ((n @ w1).silu() * (n @ wg)) @ w2
+            # Detach each layer so inference does not retain a training graph.
+            x = Tensor._make(x.shape, x.data)
+        logits = x @ m.output
+        self.logits = Tensor._make((len(m.chars),), logits.data)
+        self.tokens.append(token)
