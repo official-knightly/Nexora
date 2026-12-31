@@ -12,8 +12,8 @@ def quantize(source, destination, bits=8):
     if bits not in (4, 8):
         raise ValueError("bits must be 4 or 8")
     data = json.loads(Path(source).read_text(encoding="utf-8"))
-    if data.get("version") != 4:
-        raise ValueError("Expected a version 4 float checkpoint")
+    if data.get("version") not in (4, 5):
+        raise ValueError("Expected a supported float checkpoint")
     weights = data.pop("weights")
     limit = (1 << (bits - 1)) - 1
     scale = max((abs(float(value)) for value in weights), default=0.0) / limit or 1.0
@@ -39,7 +39,8 @@ def load_quantized(path):
     weights = [value * scale for value in values]
     if data.get("version") != 4:
         raise ValueError("Incompatible quantized checkpoint")
-    model = Nexora(data["chars"], data["hidden"], data["context"], data["heads"], data["layers"])
+    model = Nexora(data["chars"], data["hidden"], data["context"], data["heads"], data["layers"],
+                   architecture="legacy" if data["version"] == 4 else data["architecture"])
     model.tokenizer = model.tokenizer.__class__(data["chars"], data["merges"])
     model._set_weights(weights)
     return model
