@@ -11,6 +11,12 @@ def main():
     for name, default in [("vocab-size",256),("batch-size",1),("epochs",1),("hidden",8),("context",8),("heads",2),("layers",1)]:
         t.add_argument("--"+name,type=int,default=default)
     t.add_argument("--lr",type=float,default=0.01)
+    t.add_argument("--kv-heads",type=int,default=None)
+    t.add_argument("--accumulation-steps",type=int,default=1)
+    t.add_argument("--grad-clip",type=float,default=1.0)
+    t.add_argument("--schedule",choices=["cosine","linear","constant"],default="cosine")
+    t.add_argument("--warmup-steps",type=int,default=0)
+    t.add_argument("--min-lr",type=float,default=0.0)
     g = sub.add_parser("generate")
     g.add_argument("prompt")
     g.add_argument("--length",type=int,default=100)
@@ -22,9 +28,12 @@ def main():
         if args.command == "train":
             text = Path(args.text).read_text(encoding="utf-8")
             tok = Tokenizer.train(text,args.vocab_size)
-            model = Nexora(tok.vocab,args.hidden,args.context,args.heads,args.layers)
+            model = Nexora(tok.vocab,args.hidden,args.context,args.heads,args.layers,
+                           kv_heads=args.kv_heads)
             model.tokenizer = tok
-            model.train(text,args.epochs,args.lr,args.batch_size)
+            model.train(text,args.epochs,args.lr,args.batch_size,
+                        args.accumulation_steps,args.grad_clip,args.schedule,
+                        args.warmup_steps,args.min_lr)
             model.save(args.checkpoint)
         else:
             print(Nexora.load(args.checkpoint).generate(args.prompt,args.length,args.temperature))
