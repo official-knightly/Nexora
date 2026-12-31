@@ -1,6 +1,9 @@
 """LoRA and weight-only quantization for the dense Nexora transformer."""
 import json
 import math
+import hashlib
+import random
+from contextlib import contextmanager
 from pathlib import Path
 
 from .core.dense import Tensor, cross_entropy
@@ -12,7 +15,7 @@ def quantize(source, destination, bits=8):
     if bits not in (4, 8):
         raise ValueError("bits must be 4 or 8")
     data = json.loads(Path(source).read_text(encoding="utf-8"))
-    if data.get("version") not in (4, 5):
+    if data.get("version") not in (4, 5, 6):
         raise ValueError("Expected a supported float checkpoint")
     weights = data.pop("weights")
     limit = (1 << (bits - 1)) - 1
@@ -37,12 +40,18 @@ def load_quantized(path):
     if not isinstance(values, list) or any(type(value) is not int or abs(value) > limit for value in values):
         raise ValueError("Invalid quantized values")
     weights = [value * scale for value in values]
-    if data.get("version") != 4:
+    version = data.get("version")
+    if version not in (4, 5, 6):
         raise ValueError("Incompatible quantized checkpoint")
-    model = Nexora(data["chars"], data["hidden"], data["context"], data["heads"], data["layers"],
-                   architecture="legacy" if data["version"] == 4 else data["architecture"])
+    model = Nexora(
+        data["chars"], data["hidden"], data["context"], data["heads"], data["layers"],
+        architecture="legacy" if version == 4 else data.get("architecture", "modern"),
+        kv_heads=data.get("kv_heads", data["heads"]),
+    )
     model.tokenizer = model.tokenizer.__class__(data["chars"], data["merges"])
     model._set_weights(weights)
+    model._quantization_bits = bits
+    model._quantization_scale = scale
     return model
 
 
@@ -138,3 +147,202 @@ class OutputLoRA:
             self.base.data[index] += scale * value
         self.merged = True
         return self.model
+
+
+class FullModelLoRA:
+    """Frozen-base LoRA adapters for every transformer linear projection.
+
+    The base model is never updated. Each projection receives a trainable
+    low-rank A@B update; normalization and embeddings remain frozen.
+    """
+    format_name = "nexora-full-lora-v1"
+
+    def __init__(self, model, rank=2, alpha=4.0, seed=42):
+        if type(rank) is not int or rank < 1 or not math.isfinite(alpha) or alpha <= 0:
+            raise ValueError("Invalid LoRA rank or alpha")
+        self.model, self.rank, self.alpha = model, rank, float(alpha)
+        rng = random.Random(seed)
+        self.deltas = {}
+        for name, weight in model.named_linear_weights().items():
+            in_features, out_features = weight.shape
+            a = Tensor([[rng.uniform(-0.02, 0.02) for _ in range(rank)]
+                        for _ in range(in_features)], requires_grad=True)
+            b = Tensor([[0.0 for _ in range(out_features)]
+                        for _ in range(rank)], requires_grad=True)
+            self.deltas[name] = (a, b)
+        self.quantization_bits = getattr(model, "_quantization_bits", None)
+        self.merged = False
+
+    @property
+    def parameters(self):
+        return [tensor for pair in self.deltas.values() for tensor in pair]
+
+    def zero_grad(self):
+        for tensor in self.parameters:
+            tensor.zero_grad()
+
+    def _base_signature(self):
+        description = {
+            "architecture": self.model.architecture,
+            "hidden": self.model.hidden,
+            "context": self.model.context,
+            "heads": self.model.heads,
+            "kv_heads": self.model.kv_heads,
+            "layers": self.model.layers,
+            "chars": self.model.chars,
+            "weights": self.model.weights,
+        }
+        encoded = json.dumps(description, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    @contextmanager
+    def activate(self):
+        if self.merged:
+            raise RuntimeError("This adapter has already been merged")
+        previous = self.model._active_lora
+        self.model._active_lora = self
+        try:
+            yield self.model
+        finally:
+            self.model._active_lora = previous
+
+    def generate(self, prompt, length=100, temperature=1.0):
+        with self.activate():
+            return self.model.generate(prompt, length, temperature)
+
+    def train(self, text, epochs=1, lr=0.01, batch_size=1,
+              accumulation_steps=1, grad_clip=1.0):
+        if (len(text) < 2 or type(epochs) is not int or epochs < 1
+                or type(batch_size) is not int or batch_size < 1
+                or type(accumulation_steps) is not int or accumulation_steps < 1
+                or not math.isfinite(lr) or lr <= 0
+                or not math.isfinite(grad_clip) or grad_clip <= 0):
+            raise ValueError("Invalid adapter training settings")
+        tokens = self.model.tokenizer.encode(text)
+        if len(tokens) < 2:
+            raise ValueError("Need at least two tokens")
+        sequence_length = min(self.model.context, len(tokens) - 1)
+        steps_per_epoch = max(1, math.ceil((len(tokens) - 1) /
+                                           (batch_size * sequence_length)))
+        first = [[0.0] * len(t.data) for t in self.parameters]
+        second = [[0.0] * len(t.data) for t in self.parameters]
+        step = 0
+        original_flags = [tensor.requires_grad for tensor in self.model._weight_tensors]
+        old_adapter = self.model._active_lora
+        for tensor in self.model._weight_tensors:
+            tensor.requires_grad = False
+        self.model._active_lora = self
+        try:
+            for epoch in range(epochs):
+                total_loss = 0.0
+                accumulated = 0
+                for micro in range(steps_per_epoch):
+                    if accumulated == 0:
+                        self.zero_grad()
+                    inputs, targets = [], []
+                    max_start = max(0, len(tokens) - sequence_length - 1)
+                    for _ in range(batch_size):
+                        start = self.model.rng.randint(0, max_start)
+                        inputs.extend(tokens[start:start + sequence_length])
+                        targets.extend(tokens[start + 1:start + sequence_length + 1])
+                    loss = cross_entropy(
+                        self.model.forward_batch(inputs, batch_size, sequence_length), targets
+                    )
+                    loss.backward()
+                    total_loss += loss.item()
+                    accumulated += 1
+                    if accumulated == accumulation_steps or micro + 1 == steps_per_epoch:
+                        norm_sq = 0.0
+                        for parameter in self.parameters:
+                            for i, grad in enumerate(parameter.grad):
+                                parameter.grad[i] = grad / accumulated
+                                norm_sq += parameter.grad[i] ** 2
+                        clip = min(1.0, grad_clip / (math.sqrt(norm_sq) + 1e-12))
+                        step += 1
+                        for p_index, parameter in enumerate(self.parameters):
+                            for i, gradient in enumerate(parameter.grad):
+                                grad = gradient * clip
+                                m = first[p_index][i] = 0.9 * first[p_index][i] + 0.1 * grad
+                                v = second[p_index][i] = 0.999 * second[p_index][i] + 0.001 * grad * grad
+                                m_hat = m / (1.0 - 0.9 ** step)
+                                v_hat = v / (1.0 - 0.999 ** step)
+                                parameter.data[i] -= lr * m_hat / (math.sqrt(v_hat) + 1e-8)
+                        accumulated = 0
+                print("LoRA epoch {}: loss {:.4f}".format(epoch + 1, total_loss / steps_per_epoch))
+        finally:
+            for tensor, flag in zip(self.model._weight_tensors, original_flags):
+                tensor.requires_grad = flag
+            self.model._active_lora = old_adapter
+
+    def save(self, path):
+        payload = {
+            "format": self.format_name,
+            "rank": self.rank,
+            "alpha": self.alpha,
+            "base_signature": self._base_signature(),
+            "quantization_bits": self.quantization_bits,
+            "deltas": {
+                name: {
+                    "a": [a.data[i * self.rank:(i + 1) * self.rank]
+                          for i in range(a.shape[0])],
+                    "b": [b.data[i * b.shape[1]:(i + 1) * b.shape[1]]
+                          for i in range(b.shape[0])],
+                }
+                for name, (a, b) in self.deltas.items()
+            },
+        }
+        Path(path).write_text(json.dumps(payload), encoding="utf-8")
+
+    @classmethod
+    def load(cls, model, path):
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if data.get("format") != cls.format_name:
+            raise ValueError("Not a compatible Nexora LoRA adapter")
+        adapter = cls(model, data["rank"], data["alpha"])
+        if data.get("base_signature") != adapter._base_signature():
+            raise ValueError("Adapter base checkpoint does not match this model")
+        if data.get("quantization_bits") != adapter.quantization_bits:
+            raise ValueError("Adapter quantization mode does not match the base model")
+        rows = data.get("deltas")
+        if not isinstance(rows, dict) or set(rows) != set(adapter.deltas):
+            raise ValueError("Adapter projection names do not match the model")
+        for name, (a, b) in adapter.deltas.items():
+            saved = rows[name]
+            for tensor, key in ((a, "a"), (b, "b")):
+                matrix = saved.get(key)
+                if not isinstance(matrix, list) or len(matrix) != tensor.shape[0]:
+                    raise ValueError("Invalid adapter tensor shape")
+                if any(not isinstance(row, list) or len(row) != tensor.shape[1] for row in matrix):
+                    raise ValueError("Invalid adapter tensor shape")
+                values = [value for row in matrix for value in row]
+                if any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in values):
+                    raise ValueError("Invalid adapter values")
+                tensor.data[:] = [float(value) for value in values]
+        return adapter
+
+    def merge(self):
+        if self.merged:
+            raise ValueError("Adapter has already been merged")
+        named = self.model.named_linear_weights()
+        scale = self.alpha / self.rank
+        for name, (a, b) in self.deltas.items():
+            delta = a @ b
+            base = named[name]
+            for index, value in enumerate(delta.data):
+                base.data[index] += scale * value
+        self.merged = True
+        return self.model
+
+
+class QLoRA(FullModelLoRA):
+    """LoRA training on a frozen quantized-checkpoint base.
+
+    Quantized integer values are dequantized to float for this pure-Python
+    reference backend. This is not a packed NF4/int4 compute kernel.
+    """
+    format_name = "nexora-qlora-v1"
+
+    def __init__(self, model, rank=2, alpha=4.0, seed=42):
+        if getattr(model, "_quantization_bits", None) not in (4, 8):
+            raise ValueError("QLoRA requires a model loaded from a 4-bit or 8-bit checkpoint")
+        super().__init__(model, rank, alpha, seed)
