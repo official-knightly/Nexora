@@ -21,6 +21,7 @@ Create a UTF-8 training.txt, then run:
 ~~~sh
 python nexora.py train training.txt --epochs 1 --vocab-size 256 --hidden 8 --context 8 --heads 2 --kv-heads 1 --layers 1 --batch-size 4 --accumulation-steps 2 --grad-clip 1.0 --schedule cosine --warmup-steps 2
 python nexora.py generate "Hello" --length 50
+python nexora.py generate "Hello" --length 50 --temperature 0.8 --top-k 40 --top-p 0.9 --repetition-penalty 1.1
 ~~~
 
 Vocabulary size must cover all distinct training characters. Prompts must use characters seen during training. Hidden size must be divisible by query heads, and each head must have even width for RoPE. --kv-heads must divide --heads; the default modern configuration uses half as many KV heads as query heads (at least one). Use --checkpoint path.json to choose a checkpoint.
@@ -63,3 +64,12 @@ nexora/core/dense.py provides dense matrices, matrix multiplication, broadcastin
 ## Limits
 
 Nexora is an experimental small model, not a Qwen-class assistant. Pure Python matrix operations are much slower than optimized native tensor libraries. Start with small datasets and dimensions, especially on low-memory CPUs. No GPU acceleration, distributed training, pretrained weights or external model APIs are used.
+
+
+## From-scratch token sampling
+
+Generation supports temperature scaling, top-k candidate filtering, top-p
+(nucleus) sampling, and a repetition penalty over the most recent 64 tokens.
+All sampling math uses Python's standard library and runs locally; no external
+model, inference service, or API is involved. Defaults preserve the previous
+temperature-only sampling behavior.
