@@ -29,6 +29,15 @@ python nexora.py generate "Hello" --length 50
 
 Vocabulary size must cover all distinct training characters. Prompts must use characters seen during training. Hidden size must be divisible by query heads, and each head must have even width for RoPE. --kv-heads must divide --heads; the default modern configuration uses half as many KV heads as query heads (at least one). Use --checkpoint path.json to choose a checkpoint.
 
+Validation and checkpoint recovery are available directly in the training command:
+
+~~~sh
+python nexora.py train training.txt --validation-text heldout.txt --checkpoint nexora.json --epochs 5
+python nexora.py train training.txt --validation-text heldout.txt --checkpoint nexora.json --resume --epochs 5
+~~~
+
+A completed epoch prints training loss and, when held-out text is supplied, validation loss, perplexity and next-token accuracy. The checkpoint is written atomically after each completed epoch, so an interrupted run leaves the previous completed-epoch checkpoint intact. `--resume` reloads that model and continues training with a fresh optimizer state; it does not restore Adam moments or the exact random-number-generator position. Keep held-out text separate from the training file and ensure it uses the model's existing vocabulary.
+
 Batch size is the number of independent sequence windows in one tensor graph. Accumulation steps combine gradients from multiple micro-batches before one optimizer update. Gradient clipping uses the global L2 norm. The learning-rate schedule supports cosine, linear and constant decay with optional warmup and min-lr.
 
 ~~~sh
