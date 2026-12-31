@@ -413,16 +413,38 @@ class Tensor:
         if k != k2:
             raise ValueError("Incompatible matrix shapes")
         a, b = self.data, other.data
-        out = [sum(a[i * k + t] * b[t * n + j] for t in range(k))
-               for i in range(m) for j in range(n)]
+        # i-k-j order reuses each left value and walks contiguous rows.
+        out = [0.0] * (m * n)
+        for i in range(m):
+            a_base, out_base = i * k, i * n
+            for t in range(k):
+                value = a[a_base + t]
+                b_base = t * n
+                for j in range(n):
+                    out[out_base + j] += value * b[b_base + j]
 
         def back_a(grad):
-            return [sum(grad[i * n + j] * b[t * n + j] for j in range(n))
-                    for i in range(m) for t in range(k)]
+            result = [0.0] * (m * k)
+            for i in range(m):
+                grad_base = i * n
+                for t in range(k):
+                    b_base = t * n
+                    total = 0.0
+                    for j in range(n):
+                        total += grad[grad_base + j] * b[b_base + j]
+                    result[i * k + t] = total
+            return result
 
         def back_b(grad):
-            return [sum(a[i * k + t] * grad[i * n + j] for i in range(m))
-                    for t in range(k) for j in range(n)]
+            result = [0.0] * (k * n)
+            for t in range(k):
+                out_base = t * n
+                for i in range(m):
+                    value = a[i * k + t]
+                    grad_base = i * n
+                    for j in range(n):
+                        result[out_base + j] += value * grad[grad_base + j]
+            return result
 
         return Tensor._make((m, n), out, ((self, back_a), (other, back_b)))
 
