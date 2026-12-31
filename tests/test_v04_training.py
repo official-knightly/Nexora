@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from tokenizer import Tokenizer
-from nexora.models.transformer import Nexora
+from nexora.models.transformer import Nexora, _grouped_kv_head
 from nexora.advanced import (
     FullModelLoRA, QLoRA, quantize, load_quantized,
 )
@@ -14,6 +14,10 @@ class VersionFourTests(unittest.TestCase):
         model = Nexora(list("abc"), hidden=4, context=3, heads=2, layers=1)
         model.tokenizer = Tokenizer(list("abc"))
         return model
+
+    def test_grouped_query_head_mapping_is_contiguous(self):
+        self.assertEqual([_grouped_kv_head(i, 4, 2) for i in range(4)], [0, 0, 1, 1])
+        self.assertEqual([_grouped_kv_head(i, 6, 2) for i in range(6)], [0, 0, 0, 1, 1, 1])
 
     def test_grouped_query_shapes_and_cache_match(self):
         model = Nexora(list("abc"), hidden=8, context=4, heads=4, layers=2)
