@@ -38,6 +38,16 @@ Validation reports next-token cross-entropy, perplexity and accuracy after each 
 
 Accumulation averages the gradients across the micro-batches in each update group. It reduces peak micro-batch activation requirements but does not make Python matrix multiplication faster.
 
+## v0.7 CPU inference and benchmarking
+
+Matrix multiplication now uses contiguous i-k-j loops. During generation, the KV cache skips repeated full-weight comparisons because weights are fixed for that call; direct cache users retain mutation checks by default.
+
+~~~sh
+python nexora.py benchmark "Hello" --checkpoint nexora.json --steps 100 --warmup 5
+~~~
+
+The benchmark reports measured tokens per second and an approximate KV-cache payload estimate, not total process memory. It performs deterministic inference without sampling or changing weights.
+
 ## Quantization
 
 ~~~sh
