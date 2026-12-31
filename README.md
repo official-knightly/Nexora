@@ -42,3 +42,7 @@ python -m unittest test_nexora
 ```
 
 Evaluation reports next-token loss, perplexity and accuracy. Use separate held-out text with characters covered by the training vocabulary. Tests are provided; run them locally to verify your environment.
+
+## Advanced workflows
+
+See [quantization, output-head LoRA and pipeline documentation](docs/advanced.md) and the [end-to-end notebook](examples/01_training_lora_quantization.ipynb). These are CPU reference implementations, not accelerated integer kernels or full-model LoRA.
