@@ -27,6 +27,15 @@ python nexora.py train training.txt --batch-size 2 --accumulation-steps 4 --grad
 - Global-norm clipping scales the complete gradient vector when it exceeds --grad-clip.
 - The Adam learning rate supports cosine, linear and constant schedules, optional linear warmup and a minimum learning rate.
 
+### Validation and checkpoint recovery
+
+~~~sh
+python nexora.py train training.txt --validation-text heldout.txt --checkpoint nexora.json --epochs 5
+python nexora.py train training.txt --validation-text heldout.txt --checkpoint nexora.json --resume --epochs 5
+~~~
+
+Validation reports next-token cross-entropy, perplexity and accuracy after each epoch. The model checkpoint is saved through a temporary file and atomic replacement after each completed epoch. If a process stops during an epoch, the last completed checkpoint remains available. Resume reloads model weights and tokenizer, but currently starts a fresh Adam optimizer and RNG stream; optimizer moments and exact mid-epoch progress are not checkpointed. Validation text must use characters already present in the saved tokenizer vocabulary.
+
 Accumulation averages the gradients across the micro-batches in each update group. It reduces peak micro-batch activation requirements but does not make Python matrix multiplication faster.
 
 ## Quantization
