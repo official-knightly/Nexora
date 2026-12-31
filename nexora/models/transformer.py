@@ -32,14 +32,21 @@ class Nexora:
     This is a CPU reference implementation built only from the Python standard
     library. It uses Nexora's own tensor/autodiff code, not pretrained weights.
     """
-    def __init__(self, chars, hidden=8, context=8, heads=2, layers=1, seed=42, architecture="modern"):
+    def __init__(self, chars, hidden=8, context=8, heads=2, layers=1, seed=42,
+                 architecture="modern", kv_heads=None):
         if not chars or hidden < 1 or context < 1 or heads < 1 or hidden % heads or layers < 1:
             raise ValueError("Invalid model dimensions; hidden must be divisible by heads.")
         if architecture not in ("modern", "legacy"):
             raise ValueError("Unknown architecture")
         if architecture == "modern" and (hidden // heads) % 2:
             raise ValueError("RoPE requires an even head width")
+        if kv_heads is None:
+            kv_heads = heads if architecture == "legacy" else max(1, heads // 2)
+        if type(kv_heads) is not int or kv_heads < 1 or kv_heads > heads or heads % kv_heads:
+            raise ValueError("kv_heads must be a positive divisor of query heads")
         self.architecture = architecture
+        self.kv_heads = kv_heads
+        self._active_lora = None
         self.chars = list(chars)
         self.ids = {char: index for index, char in enumerate(self.chars)}
         if len(self.ids) != len(self.chars):
@@ -68,8 +75,8 @@ class Nexora:
         for _ in range(layers):
             self.blocks.append([
                 matrix(hidden, hidden),       # query
-                matrix(hidden, hidden),       # key
-                matrix(hidden, hidden),       # value
+                matrix(hidden, (hidden // heads) * kv_heads),  # grouped key
+                matrix(hidden, (hidden // heads) * kv_heads),  # grouped value
                 matrix(hidden, hidden),       # attention output
                 matrix(hidden, 2 * hidden),   # feed-forward input
                 matrix(2 * hidden, hidden),   # feed-forward output
@@ -112,6 +119,26 @@ class Nexora:
         for tensor in self._weight_tensors:
             tensor.zero_grad()
 
+    def _linear(self, x, weight, name):
+        result = x @ weight
+        adapter = self._active_lora
+        if adapter is not None and name in adapter.deltas:
+            a, b = adapter.deltas[name]
+            result = result + ((x @ a) @ b) * (adapter.alpha / adapter.rank)
+        return result
+
+    def named_linear_weights(self):
+        """Stable names and references for every transformer projection."""
+        named = {}
+        for index, block in enumerate(self.blocks):
+            names = ("q", "k", "v", "o", "ff_up", "ff_down")
+            for name, weight in zip(names, block[:6]):
+                named["blocks." + str(index) + "." + name] = weight
+            if self.architecture == "modern":
+                named["blocks." + str(index) + ".ff_gate"] = block[6]
+        named["output"] = self.output
+        return named
+
     def forward_features_batch(self, input_tokens, batch_size=1, sequence_length=None):
         """Return final hidden states for B packed, independent causal sequences."""
         input_tokens = list(input_tokens)
@@ -141,33 +168,44 @@ class Nexora:
             else:
                 gain1, gain2 = norms
                 normalized = x.rms_norm_rows(gain1)
-            q, k, v = normalized @ wq, normalized @ wk, normalized @ wv
+            layer_index = next(i for i, candidate in enumerate(self.blocks) if candidate is block)
+            prefix = "blocks." + str(layer_index) + "."
+            q = self._linear(normalized, wq, prefix + "q")
+            k = self._linear(normalized, wk, prefix + "k")
+            v = self._linear(normalized, wv, prefix + "v")
             if self.architecture == "modern":
-                q, k = q.rope(position_ids, self.heads), k.rope(position_ids, self.heads)
+                q, k = q.rope(position_ids, self.heads), k.rope(position_ids, self.kv_heads)
 
             head_outputs = []
             for head in range(self.heads):
                 start = head * head_width
                 end = start + head_width
-                qh, kh, vh = q.slice_cols(start, end), k.slice_cols(start, end), v.slice_cols(start, end)
+                kv_start = (head % self.kv_heads) * head_width
+                qh = q.slice_cols(start, end)
+                kh = k.slice_cols(kv_start, kv_start + head_width)
+                vh = v.slice_cols(kv_start, kv_start + head_width)
                 scores = (qh @ kh.transpose()) * (1.0 / math.sqrt(head_width))
                 probabilities = scores.causal_softmax(batch_size, sequence_length)
                 head_outputs.append(probabilities @ vh)
 
-            attention = Tensor.concat_cols(head_outputs) @ wo
+            attention = self._linear(Tensor.concat_cols(head_outputs), wo, prefix + "o")
             residual = x + attention
             if self.architecture == "legacy":
-                feed_forward = (residual.layer_norm_rows(gain2, bias2) @ w1).tanh() @ w2
+                ff_norm = residual.layer_norm_rows(gain2, bias2)
+                ff_up = self._linear(ff_norm, w1, prefix + "ff_up").tanh()
+                feed_forward = self._linear(ff_up, w2, prefix + "ff_down")
             else:
                 normed = residual.rms_norm_rows(gain2)
-                feed_forward = ((normed @ w1).silu() * (normed @ block[6])) @ w2
+                up = self._linear(normed, w1, prefix + "ff_up").silu()
+                gate = self._linear(normed, block[6], prefix + "ff_gate")
+                feed_forward = self._linear(up * gate, w2, prefix + "ff_down")
             x = residual + feed_forward
 
         return x
 
     def forward_batch(self, input_tokens, batch_size=1, sequence_length=None):
         features = self.forward_features_batch(input_tokens, batch_size, sequence_length)
-        return features @ self.output
+        return self._linear(features, self.output, "output")
 
     def forward(self, tokens):
         """Return logits for the last token of one sequence."""
@@ -247,8 +285,8 @@ class Nexora:
 
     def save(self, path):
         payload = dict(
-            version=5, architecture=self.architecture, chars=self.chars, merges=self.tokenizer.merges,
-            hidden=self.hidden, context=self.context, heads=self.heads,
+            version=6, architecture=self.architecture, chars=self.chars, merges=self.tokenizer.merges,
+            hidden=self.hidden, context=self.context, heads=self.heads, kv_heads=self.kv_heads,
             layers=self.layers, weights=self.weights,
         )
         Path(path).write_text(json.dumps(payload), encoding="utf-8")
@@ -256,11 +294,13 @@ class Nexora:
     @classmethod
     def load(cls, path):
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        if data.get("version") not in (4, 5):
+        if data.get("version") not in (4, 5, 6):
             raise ValueError("Incompatible checkpoint; retrain with this version.")
+        version = data["version"]
         model = cls(data["chars"], data["hidden"], data["context"],
                     data["heads"], data["layers"],
-                    architecture="legacy" if data["version"] == 4 else data["architecture"])
+                    architecture="legacy" if version == 4 else data.get("architecture", "modern"),
+                    kv_heads=data.get("kv_heads", data["heads"]))
         model.tokenizer = Tokenizer(data["chars"], data["merges"])
         model._set_weights(data["weights"])
         return model
@@ -311,26 +351,30 @@ class KVCache:
         for i, (block, norms) in enumerate(zip(m.blocks, m.norms)):
             wq, wk, wv, wo, w1, w2, wg = block
             gain1, gain2 = norms
+            prefix = "blocks." + str(i) + "."
             n = x.rms_norm_rows(gain1)
-            q = (n @ wq).rope([pos], m.heads).data
-            k = (n @ wk).rope([pos], m.heads).data
-            v = (n @ wv).data
+            q = m._linear(n, wq, prefix + "q").rope([pos], m.heads).data
+            k = m._linear(n, wk, prefix + "k").rope([pos], m.kv_heads).data
+            v = m._linear(n, wv, prefix + "v").data
             self.layers[i].append((k[:], v[:]))
             attended = []
             for h in range(m.heads):
                 start = h * width
-                scores = [sum(q[start+j] * key[start+j] for j in range(width)) / math.sqrt(width)
+                kv_start = (h % m.kv_heads) * width
+                scores = [sum(q[start+j] * key[kv_start+j] for j in range(width)) / math.sqrt(width)
                           for key, _ in self.layers[i]]
                 peak = max(scores)
                 probs = [math.exp(s - peak) for s in scores]
                 total = sum(probs)
-                attended.extend(sum(p * value[start+j] for p, (_, value) in zip(probs, self.layers[i])) / total
+                attended.extend(sum(p * value[kv_start+j] for p, (_, value) in zip(probs, self.layers[i])) / total
                                 for j in range(width))
-            residual = x + Tensor._make((1, m.hidden), attended) @ wo
+            residual = x + m._linear(Tensor._make((1, m.hidden), attended), wo, prefix + "o")
             n = residual.rms_norm_rows(gain2)
-            x = residual + ((n @ w1).silu() * (n @ wg)) @ w2
+            up = m._linear(n, w1, prefix + "ff_up").silu()
+            gate = m._linear(n, wg, prefix + "ff_gate")
+            x = residual + m._linear(up * gate, w2, prefix + "ff_down")
             # Detach each layer so inference does not retain a training graph.
             x = Tensor._make(x.shape, x.data)
-        logits = x @ m.output
+        logits = m._linear(x, m.output, "output")
         self.logits = Tensor._make((len(m.chars),), logits.data)
         self.tokens.append(token)
