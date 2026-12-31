@@ -8,6 +8,15 @@ from ..core.dense import Tensor, cross_entropy
 from tokenizer import Tokenizer
 
 
+def _grouped_kv_head(query_head, query_heads, kv_heads):
+    """Map contiguous query-head groups onto shared key/value heads."""
+    if (type(query_head) is not int or type(query_heads) is not int
+            or type(kv_heads) is not int or query_heads < 1 or kv_heads < 1
+            or query_heads % kv_heads or not 0 <= query_head < query_heads):
+        raise ValueError("Invalid grouped-query head mapping")
+    return query_head // (query_heads // kv_heads)
+
+
 class _ParameterRef:
     """Scalar compatibility view over a dense parameter tensor."""
     def __init__(self, tensor, index):
@@ -180,7 +189,7 @@ class Nexora:
             for head in range(self.heads):
                 start = head * head_width
                 end = start + head_width
-                kv_start = (head // (self.heads // self.kv_heads)) * head_width
+                kv_start = _grouped_kv_head(head, self.heads, self.kv_heads) * head_width
                 qh = q.slice_cols(start, end)
                 kh = k.slice_cols(kv_start, kv_start + head_width)
                 vh = v.slice_cols(kv_start, kv_start + head_width)
@@ -404,7 +413,7 @@ class KVCache:
             attended = []
             for h in range(m.heads):
                 start = h * width
-                kv_start = (h // (m.heads // m.kv_heads)) * width
+                kv_start = _grouped_kv_head(h, m.heads, m.kv_heads) * width
                 scores = [sum(q[start+j] * key[kv_start+j] for j in range(width)) / math.sqrt(width)
                           for key, _ in self.layers[i]]
                 peak = max(scores)
