@@ -8,6 +8,9 @@ A from-scratch experimental causal transformer in pure Python (3.10+). No pretra
 - Grouped-query causal attention (GQA): fewer shared key/value heads than query heads
 - Residual blocks, trainable RMSNorm and SwiGLU feed-forward layers
 - Inference KV cache with sliding-window rebuild on context rollover
+- Optimized dependency-free CPU matrix multiplication
+- Lower per-token KV-cache overhead during generation
+- Built-in inference throughput benchmark
 - Dependency-free dense tensor engine with reverse-mode autodiff
 - Mini-batched training with gradient accumulation and global-norm clipping
 - Adam optimizer with warmup and cosine, linear or constant learning-rate schedules
@@ -25,6 +28,7 @@ Create a UTF-8 training.txt, then run:
 ~~~sh
 python nexora.py train training.txt --epochs 1 --vocab-size 256 --hidden 8 --context 8 --heads 2 --kv-heads 1 --layers 1 --batch-size 4 --accumulation-steps 2 --grad-clip 1.0 --schedule cosine --warmup-steps 2
 python nexora.py generate "Hello" --length 50
+python nexora.py benchmark "Hello" --steps 100 --warmup 5
 ~~~
 
 Vocabulary size must cover all distinct training characters. Prompts must use characters seen during training. Hidden size must be divisible by query heads, and each head must have even width for RoPE. --kv-heads must divide --heads; the default modern configuration uses half as many KV heads as query heads (at least one). Use --checkpoint path.json to choose a checkpoint.
@@ -44,6 +48,18 @@ Batch size is the number of independent sequence windows in one tensor graph. Ac
 python evaluation.py nexora.json heldout.txt
 python -m unittest discover -s tests -v
 ~~~
+
+## v0.7 CPU inference
+
+The dense matrix kernel uses contiguous i-k-j loops. Generation skips repeated full-weight comparisons while the model remains fixed during one generation call; direct KV-cache users retain mutation checks by default.
+
+Run a deterministic throughput check:
+
+~~~sh
+python nexora.py benchmark "Hello" --checkpoint nexora.json --steps 100 --warmup 5
+~~~
+
+The report includes tokens/second and an approximate KV-cache payload size. This is not total process RAM; results depend on model dimensions, Python version and CPU load.
 
 ## Full-model LoRA and QLoRA
 
