@@ -1,18 +1,29 @@
-# Nexora advanced workflows
+# Nexora advanced training
 
-Nexora is a from-scratch, standard-library CPU reference transformer, not a pretrained assistant. The core transformer now uses dense tensor operations and mini-batched causal attention. No external model, API, GPU backend or third-party ML package is required. Use Python 3.10+ and small datasets.
+Nexora is a from-scratch, standard-library CPU reference transformer. It does not load pretrained weights, call external AI APIs or require third-party ML packages. Python 3.10+ is required.
 
-## Train and evaluate
+## GQA model setup
 
-Create UTF-8 training.txt and heldout.txt. Held-out characters must occur in training.
+New checkpoints use grouped-query attention. Query heads are set with --heads; --kv-heads controls the number of shared key/value heads and must be a positive divisor of --heads. Omitting --kv-heads selects half as many KV heads as query heads (minimum one).
 
 ~~~sh
-python nexora.py train training.txt --vocab-size 256 --hidden 8 --context 8 --heads 2 --layers 1 --epochs 1 --batch-size 4 --checkpoint base.json
-python evaluation.py base.json heldout.txt
-python nexora.py generate "Hello" --checkpoint base.json --length 20
+python nexora.py train training.txt --hidden 8 --heads 4 --kv-heads 2 --context 32 --layers 1 --epochs 1
 ~~~
 
-Batch size is the number of independent sequence windows processed in one tensor graph. The attention mask prevents future-token and cross-sequence attention. Evaluation reports next-token loss, perplexity and accuracy. Checkpoints contain model dimensions, tokenizer and weights.
+The head width must be even for RoPE. New checkpoints use format v6. Existing v4 legacy and v5 modern multi-head checkpoints load with their original dimensions.
+
+## Training controls
+
+~~~sh
+python nexora.py train training.txt --batch-size 2 --accumulation-steps 4 --grad-clip 1.0 --schedule cosine --warmup-steps 10 --min-lr 0.0001
+~~~
+
+- Batch size is the number of sequence windows in each forward/backward pass.
+- Accumulation steps combine gradients from multiple micro-batches before an optimizer update.
+- Global-norm clipping scales the complete gradient vector when it exceeds --grad-clip.
+- The Adam learning rate supports cosine, linear and constant schedules, optional linear warmup and a minimum learning rate.
+
+Accumulation averages the gradients across the micro-batches in each update group. It reduces peak micro-batch activation requirements but does not make Python matrix multiplication faster.
 
 ## Quantization
 
@@ -22,25 +33,37 @@ python advanced.py quantize base.json q4.json --bits 4
 python advanced.py generate q8.json "Hello" --quantized --length 20
 ~~~
 
-Symmetric, weight-only, single-scale quantization. Values are stored as JSON integers, not packed 4-bit bytes. JSON may not be smaller than the original; inference dequantizes to floats, so this is not an integer inference kernel or guaranteed speedup. Compare outputs against the float checkpoint.
+Symmetric, weight-only, single-scale quantization. Values are stored as JSON integers, not packed 4-bit bytes. JSON may not be smaller than the original; inference dequantizes to floats, so this is not an integer inference kernel or guaranteed speedup.
 
-## LoRA
+## Full-model LoRA
 
 ~~~sh
-python advanced.py lora-train base.json adaptation.txt adapter.json --rank 2 --alpha 4 --epochs 1
-python advanced.py generate base.json "Hello" --adapter adapter.json
-python advanced.py merge base.json adapter.json merged.json
-python nexora.py generate "Hello" --checkpoint merged.json
+python advanced.py full-lora-train base.json adaptation.txt adapter.json --rank 4 --alpha 8 --epochs 1 --batch-size 1 --accumulation-steps 2
+python advanced.py generate base.json "Hello" --adapter adapter.json --adapter-type full
+python advanced.py merge base.json adapter.json merged.json --adapter-type full
 ~~~
 
-LoRA trains only a low-rank update to the output projection, not attention or feed-forward layers. Base weights remain unchanged during adapter training. Use the same base checkpoint and tokenizer for the adapter; matching shapes alone do not guarantee matching weights. Merge into a fresh base once; merging twice is rejected. Adapter training uses clipped SGD. Quantized inference also accepts --adapter, but the adapter should be trained on the matching float base.
+Full-model LoRA adds an A@B low-rank delta to every attention projection (Q, K, V and output), every feed-forward projection (including SwiGLU gate), and the final language-model output projection. Embeddings and normalization parameters remain frozen, as do all base weights. The adapter optimizer uses Adam, gradient accumulation and global-norm clipping. Adapter files store the exact base-checkpoint signature; loading against changed or unrelated weights is rejected.
 
-## Pipeline and limits
+## QLoRA
 
-1. Prepare legally usable UTF-8 text and separate training and validation sets.
-2. Train the base checkpoint; evaluate on held-out text.
-3. Optionally train the output-head adapter and save it separately.
-4. Optionally merge the adapter into a copy of the base and quantize that copy.
-5. Generate and compare quality with the float baseline.
+~~~sh
+python advanced.py quantize base.json base-q4.json --bits 4
+python advanced.py qlora-train base-q4.json adaptation.txt qlora.json --rank 4 --alpha 8 --epochs 1
+python advanced.py generate base-q4.json "Hello" --quantized --adapter qlora.json --adapter-type qlora
+~~~
 
-Run tests with python -m unittest discover -s tests -v. The notebook in examples/ uses subprocesses to run the same CLI. Jupyter is optional and is not a runtime dependency. Pure Python tensor operations remain CPU-bound and slower than optimized native tensor libraries.
+QLoRA requires a checkpoint made by the Nexora 4-bit or 8-bit quantizer. The quantized base is frozen while full-model LoRA adapters train. Important limitation: this Python backend dequantizes the stored values to float for matrix operations. The current representation is JSON integer values, not packed NF4/int4, and it does not provide the memory or speed benefits of optimized GPU QLoRA kernels.
+
+## Output-head adapter compatibility
+
+The original output-only adapter workflow remains available through `lora-train` and `--adapter-type output`. It is retained for old adapter files and is narrower than full-model LoRA.
+
+## Evaluate and test
+
+~~~sh
+python evaluation.py base.json heldout.txt
+python -m unittest discover -s tests -v
+~~~
+
+Keep training and held-out text separate. Use small dimensions and short contexts on CPU-only machines; pure-Python matrix operations are deliberately a readable reference implementation, not a high-performance backend.
