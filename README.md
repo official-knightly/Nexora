@@ -14,7 +14,7 @@ A from-scratch experimental causal transformer in pure Python (3.10+). No pretra
 - Character/BPE-style tokenizer trained on your own text
 - JSON checkpoints with legacy v4/v5 loading support; new checkpoints use v6
 
-## Train and generate
+## Data pipeline\n\n`nexora.data.TokenDataset` creates deterministic, independently sampled next-token windows from encoded token streams. `split_tokens` makes an ordered, contiguous train/validation split so validation text stays separate from training text. Both utilities use only the Python standard library. The training loop now uses this shared dataset sampler instead of maintaining its own window-sampling logic.\n\n## Train and generate
 
 Create a UTF-8 training.txt, then run:
 
