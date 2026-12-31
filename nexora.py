@@ -1,10 +1,12 @@
 import argparse
 from pathlib import Path
+from nexora import __version__
 from tokenizer import Tokenizer
 from nexora.models.transformer import Nexora
 
 def main():
     parser = argparse.ArgumentParser(description="Nexora scratch transformer")
+    parser.add_argument("--version", action="version", version=f"Nexora {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train")
     t.add_argument("text")
