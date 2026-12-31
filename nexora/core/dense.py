@@ -199,6 +199,62 @@ class Tensor:
     def log(self):
         return self._unary(math.log, lambda x, y: 1.0 / x)
 
+    def silu(self):
+        """Swish/SiLU activation with a stable sigmoid."""
+        def sigmoid(x):
+            if x >= 0:
+                return 1.0 / (1.0 + math.exp(-x))
+            e = math.exp(x)
+            return e / (1.0 + e)
+        return self._unary(lambda x: x * sigmoid(x),
+                           lambda x, y: sigmoid(x) + y * (1.0 - sigmoid(x)))
+
+    def rms_norm_rows(self, gain, eps=1e-6):
+        """Root mean square normalization, independently for each row."""
+        if len(self.shape) != 2 or gain.shape != (self.shape[1],) or eps <= 0:
+            raise ValueError("Invalid RMSNorm dimensions or epsilon")
+        rows, width = self.shape
+        inv = [1.0 / math.sqrt(sum(v*v for v in self.data[r*width:(r+1)*width]) / width + eps)
+               for r in range(rows)]
+        norm = [v * inv[i // width] for i, v in enumerate(self.data)]
+        data = [v * gain.data[i % width] for i, v in enumerate(norm)]
+        def back_x(g):
+            out = [0.0] * len(g)
+            for r in range(rows):
+                start = r * width
+                dy = [g[start+j] * gain.data[j] for j in range(width)]
+                dot = sum(dy[j] * norm[start+j] for j in range(width)) / width
+                for j in range(width):
+                    out[start+j] = inv[r] * (dy[j] - norm[start+j] * dot)
+            return out
+        def back_gain(g):
+            return [sum(g[r*width+j] * norm[r*width+j] for r in range(rows))
+                    for j in range(width)]
+        return Tensor._make(self.shape, data, ((self, back_x), (gain, back_gain)))
+
+    def rope(self, positions, heads, base=10000.0):
+        """Rotate adjacent pairs in each attention head; positions may repeat."""
+        if len(self.shape) != 2 or heads < 1 or self.shape[1] % heads:
+            raise ValueError("Invalid RoPE shape")
+        rows, width = self.shape
+        dim = width // heads
+        positions = list(positions)
+        if dim % 2 or len(positions) != rows or base <= 0 or any(p < 0 for p in positions):
+            raise ValueError("RoPE requires even head width and nonnegative positions")
+        angles = [(math.cos(p / (base ** (j / dim))), math.sin(p / (base ** (j / dim))))
+                  for p in positions for h in range(heads) for j in range(0, dim, 2)]
+        data = []
+        for i, (c, s) in enumerate(angles):
+            a, b = self.data[2*i:2*i+2]
+            data.extend((a*c-b*s, a*s+b*c))
+        def backward(g):
+            out = []
+            for i, (c, s) in enumerate(angles):
+                a, b = g[2*i:2*i+2]
+                out.extend((a*c+b*s, -a*s+b*c))
+            return out
+        return Tensor._make(self.shape, data, ((self, backward),))
+
     def transpose(self):
         if len(self.shape) != 2:
             raise ValueError("transpose() requires a matrix")
