@@ -2,29 +2,39 @@
 import argparse
 import math
 from pathlib import Path
+
 from nexora.models.transformer import Nexora
-from nexora.core.tensor import softmax
+
 
 def evaluate(model, text):
     tokens = model.tokenizer.encode(text)
     if len(tokens) < 2:
         raise ValueError("Evaluation needs at least two tokens")
-    loss = 0.
+    loss = 0.0
     correct = 0
-    for i in range(1,len(tokens)):
-        logits = model.forward(tokens[max(0,i-model.context):i])
-        loss -= softmax(logits)[tokens[i]].log().x
-        correct += max(range(len(logits)),key=lambda j:logits[j].x)==tokens[i]
-    n = len(tokens)-1
-    mean = loss/n
-    return dict(tokens=n,loss=mean,perplexity=math.exp(mean) if mean<709 else float("inf"),accuracy=correct/n)
+    for index in range(1, len(tokens)):
+        logits = model.forward(tokens[max(0, index - model.context):index]).data
+        peak = max(logits)
+        log_partition = peak + math.log(sum(math.exp(value - peak) for value in logits))
+        loss += log_partition - logits[tokens[index]]
+        correct += max(range(len(logits)), key=logits.__getitem__) == tokens[index]
+    count = len(tokens) - 1
+    mean_loss = loss / count
+    return {
+        "tokens": count,
+        "loss": mean_loss,
+        "perplexity": math.exp(mean_loss) if mean_loss < 709 else float("inf"),
+        "accuracy": correct / count,
+    }
+
 
 if __name__ == "__main__":
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("checkpoint")
-    p.add_argument("text")
-    a=p.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkpoint")
+    parser.add_argument("text")
+    args = parser.parse_args()
     try:
-        print(evaluate(Nexora.load(a.checkpoint),Path(a.text).read_text(encoding="utf-8")))
-    except (ValueError,OSError) as exc:
-        p.error(str(exc))
+        model = Nexora.load(args.checkpoint)
+        print(evaluate(model, Path(args.text).read_text(encoding="utf-8")))
+    except (ValueError, OSError, KeyError) as exc:
+        parser.error(str(exc))
