@@ -5,6 +5,7 @@ import random
 from pathlib import Path
 
 from ..core.dense import Tensor, cross_entropy
+from ..data.pipeline import TokenDataset
 from tokenizer import Tokenizer
 
 
@@ -276,12 +277,7 @@ class Nexora:
             for micro_step in range(steps_per_epoch):
                 if group_count == 0:
                     self.zero_grad()
-                inputs, targets = [], []
-                max_start = max(0, len(tokens) - sequence_length - 1)
-                for _sample in range(batch_size):
-                    start = self.rng.randint(0, max_start)
-                    inputs.extend(tokens[start:start + sequence_length])
-                    targets.extend(tokens[start + 1:start + sequence_length + 1])
+                inputs, targets = dataset.sample_batch(batch_size, self.rng)
                 loss = cross_entropy(
                     self.forward_batch(inputs, batch_size, sequence_length), targets
                 )
