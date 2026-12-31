@@ -46,7 +46,7 @@ def main():
             )
         else:
             print(Nexora.load(args.checkpoint).generate(args.prompt,args.length,args.temperature))
-    except (ValueError,OSError) as exc:
+    except (ValueError,OSError,KeyError) as exc:
         parser.error(str(exc))
 
 if __name__ == "__main__":
