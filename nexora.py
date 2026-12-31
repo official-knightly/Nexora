@@ -21,6 +21,9 @@ def main():
     g.add_argument("prompt")
     g.add_argument("--length",type=int,default=100)
     g.add_argument("--temperature",type=float,default=1.)
+    g.add_argument("--top-k",type=int,default=None,help="Keep only the top K next-token candidates")
+    g.add_argument("--top-p",type=float,default=1.0,help="Nucleus sampling probability threshold")
+    g.add_argument("--repetition-penalty",type=float,default=1.0,help="Penalize tokens in the recent 64-token window")
     for p in (t,g):
         p.add_argument("--checkpoint",default="nexora.json")
     args = parser.parse_args()
@@ -36,7 +39,9 @@ def main():
                         args.warmup_steps,args.min_lr)
             model.save(args.checkpoint)
         else:
-            print(Nexora.load(args.checkpoint).generate(args.prompt,args.length,args.temperature))
+            print(Nexora.load(args.checkpoint).generate(
+                args.prompt,args.length,args.temperature,args.top_k,args.top_p,
+                args.repetition_penalty))
     except (ValueError,OSError) as exc:
         parser.error(str(exc))
 
