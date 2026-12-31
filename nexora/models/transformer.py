@@ -180,7 +180,7 @@ class Nexora:
             for head in range(self.heads):
                 start = head * head_width
                 end = start + head_width
-                kv_start = (head % self.kv_heads) * head_width
+                kv_start = (head // (self.heads // self.kv_heads)) * head_width
                 qh = q.slice_cols(start, end)
                 kh = k.slice_cols(kv_start, kv_start + head_width)
                 vh = v.slice_cols(kv_start, kv_start + head_width)
@@ -404,7 +404,7 @@ class KVCache:
             attended = []
             for h in range(m.heads):
                 start = h * width
-                kv_start = (h % m.kv_heads) * width
+                kv_start = (h // (m.heads // m.kv_heads)) * width
                 scores = [sum(q[start+j] * key[kv_start+j] for j in range(width)) / math.sqrt(width)
                           for key, _ in self.layers[i]]
                 peak = max(scores)
