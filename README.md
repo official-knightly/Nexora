@@ -5,52 +5,60 @@ A from-scratch experimental causal transformer in pure Python (3.10+). No pretra
 ## Brain
 
 - Learned token embeddings and rotary position embeddings (RoPE)
-- Multi-head causal self-attention with a strict block-diagonal causal mask
+- Grouped-query causal attention (GQA): fewer shared key/value heads than query heads
 - Residual blocks, trainable RMSNorm and SwiGLU feed-forward layers
-- Inference KV cache for modern models, with sliding-window rebuild on rollover
-- A dependency-free dense tensor engine with reverse-mode autodiff
-- Vectorized mini-batches of independent training sequences
+- Inference KV cache with sliding-window rebuild on context rollover
+- Dependency-free dense tensor engine with reverse-mode autodiff
+- Mini-batched training with gradient accumulation and global-norm clipping
+- Adam optimizer with warmup and cosine, linear or constant learning-rate schedules
 - Character/BPE-style tokenizer trained on your own text
-- Adam updates, temperature sampling and JSON checkpoints
+- JSON checkpoints with legacy v4/v5 loading support; new checkpoints use v6
 
 ## Train and generate
 
 Create a UTF-8 training.txt, then run:
 
 ~~~sh
-python nexora.py train training.txt --epochs 1 --vocab-size 256 --hidden 8 --context 8 --heads 2 --layers 1 --batch-size 4
+python nexora.py train training.txt --epochs 1 --vocab-size 256 --hidden 8 --context 8 --heads 2 --kv-heads 1 --layers 1 --batch-size 4 --accumulation-steps 2 --grad-clip 1.0 --schedule cosine --warmup-steps 2
 python nexora.py generate "Hello" --length 50
 ~~~
 
-Vocabulary size must cover all distinct training characters. Prompts must use characters seen during training. Hidden size must be divisible by the number of heads, and each head must have even width for RoPE. Use --checkpoint path.json to choose a checkpoint. Version 5 checkpoints record the architecture. Version 4 checkpoints load using the legacy LayerNorm/tanh architecture; new models use the modern architecture by default.
+Vocabulary size must cover all distinct training characters. Prompts must use characters seen during training. Hidden size must be divisible by query heads, and each head must have even width for RoPE. --kv-heads must divide --heads; the default modern configuration uses half as many KV heads as query heads (at least one). Use --checkpoint path.json to choose a checkpoint.
 
-## Tensor backend
-
-nexora/core/dense.py provides dense matrices, matrix multiplication, broadcasting, row gather/slicing, row-wise LayerNorm and RMSNorm, RoPE, SiLU, causal masked softmax, cross-entropy and reverse-mode autodiff. The transformer now uses this backend for its forward pass and backpropagation.
-
---batch-size is the number of independent sequence windows processed together in one tensor graph. Attention is masked both causally and between packed sequences. This is real tensor batching, not gradient accumulation. The engine is a pure-Python CPU reference implementation; it is not a GPU backend.
+Batch size is the number of independent sequence windows in one tensor graph. Accumulation steps combine gradients from multiple micro-batches before one optimizer update. Gradient clipping uses the global L2 norm. The learning-rate schedule supports cosine, linear and constant decay with optional warmup and min-lr.
 
 ~~~sh
-python nexora.py train training.txt --batch-size 4 --epochs 1
 python evaluation.py nexora.json heldout.txt
 python -m unittest discover -s tests -v
 ~~~
 
-## Cached inference
+## Full-model LoRA and QLoRA
 
-Modern models use a KV cache during generation. For token-by-token inference:
+Full-model LoRA adds trainable low-rank updates to every attention, feed-forward and output projection while freezing the base weights.
 
-~~~python
-cache = model.new_cache()
-logits = cache.prefill(token_ids)
-logits = cache.append(next_token_id)
+~~~sh
+python advanced.py full-lora-train nexora.json adaptation.txt adapter.json --rank 4 --alpha 8 --epochs 1 --batch-size 1 --accumulation-steps 2
+python advanced.py generate nexora.json "Hello" --adapter adapter.json --adapter-type full
+python advanced.py merge nexora.json adapter.json merged.json --adapter-type full
 ~~~
 
-The cache is single-sequence and inference-only. It rebuilds when weights change or the context window rolls over. Legacy checkpoints use uncached generation. The reference backend remains CPU-only; cache bookkeeping and weight-change checks add overhead.
+QLoRA trains the same adapters on a frozen 4-bit or 8-bit quantized checkpoint:
 
-## Advanced workflows
+~~~sh
+python advanced.py quantize nexora.json nexora-q4.json --bits 4
+python advanced.py qlora-train nexora-q4.json adaptation.txt qlora.json --rank 4 --alpha 8
+python advanced.py generate nexora-q4.json "Hello" --quantized --adapter qlora.json --adapter-type qlora
+~~~
 
-See docs/advanced.md and the end-to-end notebook in examples/. Quantization remains weight-only JSON storage that dequantizes to float for inference. LoRA updates only the output projection. These are reference implementations, not packed integer kernels or full-model LoRA.
+Adapter files are tied to a SHA-256 signature of the exact base weights and model configuration. This prevents accidentally applying an adapter to a different checkpoint. Adapters can be saved separately or merged into a copy of their matching base.
+
+## Quantization limits
+
+The current quantizer stores symmetric weight-only 4-bit or 8-bit integer values in JSON and dequantizes them to Python floats for computation. It is not packed int4 storage, NF4, a fused quantized kernel or a memory-efficient low-bit compute backend. QLoRA is therefore a functional frozen-quantized-base adapter workflow, not GPU-style optimized QLoRA. It does not add a GPU backend.
+
+## Tensor backend
+
+nexora/core/dense.py provides dense matrices, matrix multiplication, broadcasting, row gather/slicing, row-wise LayerNorm and RMSNorm, RoPE, SiLU, causal masked softmax, cross-entropy and reverse-mode autodiff. All core operations remain a pure-Python CPU reference implementation.
 
 ## Limits
 
