@@ -49,9 +49,11 @@ def main():
                           a.batch_size,a.accumulation_steps,a.grad_clip)
             adapter.save(a.adapter)
         elif a.cmd=="merge":
-            model=Nexora.load(a.checkpoint)
+            model=load_quantized(a.checkpoint) if a.adapter_type == "qlora" else Nexora.load(a.checkpoint)
             if a.adapter_type == "output":
                 adapter=OutputLoRA.load(model,a.adapter)
+            elif a.adapter_type == "qlora":
+                adapter=QLoRA.load(model,a.adapter)
             else:
                 adapter=FullModelLoRA.load(model,a.adapter)
             adapter.merge().save(a.output)
