@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ..core.dense import Tensor, cross_entropy
 from tokenizer import Tokenizer
+from ..inference.sampling import sample_token
 
 
 def _grouped_kv_head(query_head, query_heads, kv_heads):
@@ -320,18 +321,28 @@ class Nexora:
         """Create an inference-only KV cache. Rebuilds on weight changes or window rollover."""
         return KVCache(self)
 
-    def generate(self, prompt, length=100, temperature=1.0):
-        if not prompt or not math.isfinite(temperature) or temperature <= 0 or length < 0:
+    def generate(self, prompt, length=100, temperature=1.0, top_k=None,
+                 top_p=1.0, repetition_penalty=1.0):
+        if (not prompt or type(length) is not int or length < 0
+                or not math.isfinite(temperature) or temperature <= 0):
             raise ValueError("Prompt must use training characters; invalid generation settings.")
+        if top_k is not None and (type(top_k) is not int or top_k < 0):
+            raise ValueError("top_k must be a non-negative integer or None")
+        if not math.isfinite(top_p) or not 0 < top_p <= 1:
+            raise ValueError("top_p must be in (0, 1]")
+        if not math.isfinite(repetition_penalty) or repetition_penalty <= 0:
+            raise ValueError("repetition_penalty must be finite and greater than zero")
         tokens = self.tokenizer.encode(prompt)
         cache = self.new_cache() if self.architecture == "modern" else None
         if cache is not None:
             cache.prefill(tokens[-self.context:])
         for step in range(length):
             logits = cache.logits if cache is not None else self.forward(tokens[-self.context:])
-            peak = max(logits.data)
-            probabilities = [math.exp((value - peak) / temperature) for value in logits.data]
-            tokens.append(self.rng.choices(range(len(probabilities)), weights=probabilities)[0])
+            next_token = sample_token(
+                logits.data, self.rng, temperature, top_k, top_p,
+                repetition_penalty, tokens[-64:],
+            )
+            tokens.append(next_token)
             if cache is not None and step + 1 < length:
                 cache.append(tokens[-1])
         return self.tokenizer.decode(tokens)
