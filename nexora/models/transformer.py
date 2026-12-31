@@ -249,7 +249,12 @@ class Nexora:
             if schedule == "constant":
                 return lr
             decay_steps = max(1, total_updates - warmup_steps)
-            progress = min(1.0, max(0.0, (step - warmup_steps) / decay_steps))
+            # Schedule the first optimizer update at the base LR and the final
+            # update at min_lr. A one-update run must not get a zero LR.
+            progress = 0.0 if decay_steps == 1 else (
+                (step - warmup_steps - 1) / (decay_steps - 1)
+            )
+            progress = min(1.0, max(0.0, progress))
             if schedule == "linear":
                 factor = 1.0 - progress
             else:
