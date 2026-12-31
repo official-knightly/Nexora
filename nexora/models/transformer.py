@@ -225,9 +225,31 @@ class Nexora:
         logits = self.forward_batch(tokens, batch_size=1, sequence_length=len(tokens))
         return logits.row(len(tokens) - 1)
 
+    def evaluate(self, text):
+        """Measure next-token loss, perplexity and accuracy without updating weights."""
+        tokens = self.tokenizer.encode(text)
+        if len(tokens) < 2:
+            raise ValueError("Evaluation needs at least two tokens")
+        total_loss = 0.0
+        correct = 0
+        count = len(tokens) - 1
+        for index in range(1, len(tokens)):
+            logits = self.forward(tokens[max(0, index - self.context):index]).data
+            peak = max(logits)
+            total_loss += peak + math.log(sum(math.exp(value - peak) for value in logits)) - logits[tokens[index]]
+            correct += max(range(len(logits)), key=logits.__getitem__) == tokens[index]
+        mean_loss = total_loss / count
+        return {
+            "tokens": count,
+            "loss": mean_loss,
+            "perplexity": math.exp(mean_loss) if mean_loss < 709 else float("inf"),
+            "accuracy": correct / count,
+        }
+
     def train(self, text, epochs=1, lr=0.01, batch_size=1,
               accumulation_steps=1, grad_clip=1.0, schedule="cosine",
-              warmup_steps=0, min_lr=0.0):
+              warmup_steps=0, min_lr=0.0, validation_text=None,
+              checkpoint_path=None):
         """Train with mini-batches, gradient accumulation, global-norm clipping and LR scheduling."""
         if (len(text) < 2 or type(epochs) is not int or epochs < 1
                 or type(batch_size) is not int or batch_size < 1
@@ -244,6 +266,8 @@ class Nexora:
         tokens = self.tokenizer.encode(text)
         if len(tokens) < 2:
             raise ValueError("Need at least two tokens")
+        if validation_text is not None and len(self.tokenizer.encode(validation_text)) < 2:
+            raise ValueError("Validation text needs at least two tokens")
         sequence_length = min(self.context, len(tokens) - 1)
         dataset = TokenDataset(tokens, sequence_length)
         steps_per_epoch = max(1, math.ceil(dataset.window_count / batch_size))
@@ -271,6 +295,8 @@ class Nexora:
                 factor = 0.5 * (1.0 + math.cos(math.pi * progress))
             return min_lr + (lr - min_lr) * factor
 
+        history = []
+        current_lr = lr
         for epoch in range(epochs):
             epoch_loss = 0.0
             group_count = 0
@@ -310,7 +336,27 @@ class Nexora:
                             parameter.data[index] -= current_lr * m_hat / (math.sqrt(v_hat) + 1e-8)
                     group_count = 0
 
-            print(f"epoch {epoch + 1}: loss {epoch_loss / steps_per_epoch:.4f}")
+            current_lr = scheduled_lr(update_step)
+            metrics = {
+                "epoch": epoch + 1,
+                "train_loss": epoch_loss / steps_per_epoch,
+                "validation": self.evaluate(validation_text) if validation_text is not None else None,
+                "learning_rate": current_lr,
+            }
+            history.append(metrics)
+            if metrics["validation"] is None:
+                print(f"epoch {epoch + 1}: train_loss {metrics['train_loss']:.4f} lr {current_lr:.6g}")
+            else:
+                val = metrics["validation"]
+                print(
+                    f"epoch {epoch + 1}: train_loss {metrics['train_loss']:.4f} "
+                    f"val_loss {val['loss']:.4f} val_ppl {val['perplexity']:.3f} "
+                    f"val_acc {val['accuracy']:.3f} lr {current_lr:.6g}"
+                )
+            if checkpoint_path is not None:
+                self.save(checkpoint_path)
+
+        return history
 
     def new_cache(self):
         """Create an inference-only KV cache. Rebuilds on weight changes or window rollover."""
@@ -338,7 +384,10 @@ class Nexora:
             hidden=self.hidden, context=self.context, heads=self.heads, kv_heads=self.kv_heads,
             layers=self.layers, weights=self.weights,
         )
-        Path(path).write_text(json.dumps(payload), encoding="utf-8")
+        destination = Path(path)
+        temporary = destination.with_name(destination.name + ".tmp")
+        temporary.write_text(json.dumps(payload), encoding="utf-8")
+        temporary.replace(destination)
 
     @classmethod
     def load(cls, path):
