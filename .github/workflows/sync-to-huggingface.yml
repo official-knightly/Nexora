@@ -1,0 +1,46 @@
+name: Sync Nexora to Hugging Face
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexora-huggingface-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Publish repository files to Hugging Face
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Nexora
+        uses: actions/checkout@v6
+        with:
+          lfs: true
+
+      - name: Sync to Hugging Face Model Hub
+        uses: huggingface/hub-sync@v0.4.0
+        with:
+          github_repo_id: ${{ github.repository }}
+          huggingface_repo_id: chessontop/NEXORA
+          repo_type: model
+          hf_token: ${{ secrets.HF_TOKEN }}
+          # Keep existing Hub-only files; add/update files from GitHub.
+          delete_removed: false
+          exclude: |
+            .env
+            .env.*
+            **/.env
+            **/.env.*
+            **/__pycache__/**
+            **/*.pyc
+            **/.venv/**
+            **/venv/**
+            **/.pytest_cache/**
+            **/.mypy_cache/**
+            **/.ruff_cache/**
