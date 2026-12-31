@@ -17,6 +17,8 @@ def main():
     t.add_argument("--schedule",choices=["cosine","linear","constant"],default="cosine")
     t.add_argument("--warmup-steps",type=int,default=0)
     t.add_argument("--min-lr",type=float,default=0.0)
+    t.add_argument("--validation-text",default=None)
+    t.add_argument("--resume",action="store_true")
     g = sub.add_parser("generate")
     g.add_argument("prompt")
     g.add_argument("--length",type=int,default=100)
@@ -27,14 +29,21 @@ def main():
     try:
         if args.command == "train":
             text = Path(args.text).read_text(encoding="utf-8")
-            tok = Tokenizer.train(text,args.vocab_size)
-            model = Nexora(tok.vocab,args.hidden,args.context,args.heads,args.layers,
-                           kv_heads=args.kv_heads)
-            model.tokenizer = tok
-            model.train(text,args.epochs,args.lr,args.batch_size,
-                        args.accumulation_steps,args.grad_clip,args.schedule,
-                        args.warmup_steps,args.min_lr)
-            model.save(args.checkpoint)
+            validation_text = (Path(args.validation_text).read_text(encoding="utf-8")
+                               if args.validation_text else None)
+            if args.resume:
+                model = Nexora.load(args.checkpoint)
+            else:
+                tok = Tokenizer.train(text,args.vocab_size)
+                model = Nexora(tok.vocab,args.hidden,args.context,args.heads,args.layers,
+                               kv_heads=args.kv_heads)
+                model.tokenizer = tok
+            model.train(
+                text, args.epochs, args.lr, args.batch_size,
+                args.accumulation_steps, args.grad_clip, args.schedule,
+                args.warmup_steps, args.min_lr,
+                validation_text=validation_text, checkpoint_path=args.checkpoint,
+            )
         else:
             print(Nexora.load(args.checkpoint).generate(args.prompt,args.length,args.temperature))
     except (ValueError,OSError) as exc:
