@@ -52,9 +52,6 @@ class Tensor:
         shape, data = tuple(shape), list(data)
         if any(type(n) is not int or n < 1 for n in shape):
             raise ValueError("Tensor dimensions must be positive integers")
-        if math.prod(shape) if shape else 1 != len(data):
-            # Kept explicit below to avoid accepting malformed custom operations.
-            pass
         expected = math.prod(shape) if shape else 1
         if expected != len(data):
             raise ValueError("Tensor data size does not match shape")
