@@ -215,51 +215,90 @@ class Nexora:
         logits = self.forward_batch(tokens, batch_size=1, sequence_length=len(tokens))
         return logits.row(len(tokens) - 1)
 
-    def train(self, text, epochs=1, lr=0.01, batch_size=1):
-        if (len(text) < 2 or epochs < 1 or batch_size < 1
-                or not math.isfinite(lr) or lr <= 0):
-            raise ValueError("Invalid training data or settings.")
+    def train(self, text, epochs=1, lr=0.01, batch_size=1,
+              accumulation_steps=1, grad_clip=1.0, schedule="cosine",
+              warmup_steps=0, min_lr=0.0):
+        """Train with mini-batches, gradient accumulation, global-norm clipping and LR scheduling."""
+        if (len(text) < 2 or type(epochs) is not int or epochs < 1
+                or type(batch_size) is not int or batch_size < 1
+                or type(accumulation_steps) is not int or accumulation_steps < 1
+                or type(warmup_steps) is not int or warmup_steps < 0
+                or not math.isfinite(lr) or lr <= 0
+                or not math.isfinite(grad_clip) or grad_clip <= 0
+                or not math.isfinite(min_lr) or min_lr < 0 or min_lr > lr
+                or schedule not in ("cosine", "linear", "constant")):
+            raise ValueError("Invalid training data or optimizer settings")
+        if self._active_lora is not None:
+            raise RuntimeError("Disable active LoRA before base-model training")
+
         tokens = self.tokenizer.encode(text)
         if len(tokens) < 2:
-            raise ValueError("Need at least two tokens.")
-
+            raise ValueError("Need at least two tokens")
         sequence_length = min(self.context, len(tokens) - 1)
-        batch_size = max(1, int(batch_size))
         steps_per_epoch = max(1, math.ceil((len(tokens) - 1) /
                                            (batch_size * sequence_length)))
+        updates_per_epoch = math.ceil(steps_per_epoch / accumulation_steps)
+        total_updates = epochs * updates_per_epoch
         first_moments = [[0.0] * len(t.data) for t in self._weight_tensors]
         second_moments = [[0.0] * len(t.data) for t in self._weight_tensors]
-        step = 0
+        update_step = 0
+
+        def scheduled_lr(step):
+            if warmup_steps and step <= warmup_steps:
+                return lr * step / warmup_steps
+            if schedule == "constant":
+                return lr
+            decay_steps = max(1, total_updates - warmup_steps)
+            progress = min(1.0, max(0.0, (step - warmup_steps) / decay_steps))
+            if schedule == "linear":
+                factor = 1.0 - progress
+            else:
+                factor = 0.5 * (1.0 + math.cos(math.pi * progress))
+            return min_lr + (lr - min_lr) * factor
 
         for epoch in range(epochs):
             epoch_loss = 0.0
-            for _ in range(steps_per_epoch):
+            group_count = 0
+            for micro_step in range(steps_per_epoch):
+                if group_count == 0:
+                    self.zero_grad()
                 inputs, targets = [], []
                 max_start = max(0, len(tokens) - sequence_length - 1)
                 for _sample in range(batch_size):
                     start = self.rng.randint(0, max_start)
                     inputs.extend(tokens[start:start + sequence_length])
                     targets.extend(tokens[start + 1:start + sequence_length + 1])
-
-                self.zero_grad()
-                logits = self.forward_batch(inputs, batch_size, sequence_length)
-                loss = cross_entropy(logits, targets)
+                loss = cross_entropy(
+                    self.forward_batch(inputs, batch_size, sequence_length), targets
+                )
                 loss.backward()
                 epoch_loss += loss.item()
-                step += 1
+                group_count += 1
 
-                for p_index, parameter in enumerate(self._weight_tensors):
-                    for index, gradient in enumerate(parameter.grad):
-                        grad = max(-1.0, min(1.0, gradient))
-                        m = first_moments[p_index][index] = (
-                            0.9 * first_moments[p_index][index] + 0.1 * grad
-                        )
-                        v = second_moments[p_index][index] = (
-                            0.999 * second_moments[p_index][index] + 0.001 * grad * grad
-                        )
-                        m_hat = m / (1.0 - 0.9 ** step)
-                        v_hat = v / (1.0 - 0.999 ** step)
-                        parameter.data[index] -= lr * m_hat / (math.sqrt(v_hat) + 1e-8)
+                if group_count == accumulation_steps or micro_step + 1 == steps_per_epoch:
+                    # Average micro-batch gradients before global-norm clipping.
+                    squared_norm = 0.0
+                    for parameter in self._weight_tensors:
+                        for index, gradient in enumerate(parameter.grad):
+                            parameter.grad[index] = gradient / group_count
+                            squared_norm += parameter.grad[index] ** 2
+                    norm = math.sqrt(squared_norm)
+                    clip_scale = min(1.0, grad_clip / (norm + 1e-12))
+                    update_step += 1
+                    current_lr = scheduled_lr(update_step)
+                    for p_index, parameter in enumerate(self._weight_tensors):
+                        for index, gradient in enumerate(parameter.grad):
+                            grad = gradient * clip_scale
+                            m = first_moments[p_index][index] = (
+                                0.9 * first_moments[p_index][index] + 0.1 * grad
+                            )
+                            v = second_moments[p_index][index] = (
+                                0.999 * second_moments[p_index][index] + 0.001 * grad * grad
+                            )
+                            m_hat = m / (1.0 - 0.9 ** update_step)
+                            v_hat = v / (1.0 - 0.999 ** update_step)
+                            parameter.data[index] -= current_lr * m_hat / (math.sqrt(v_hat) + 1e-8)
+                    group_count = 0
 
             print(f"epoch {epoch + 1}: loss {epoch_loss / steps_per_epoch:.4f}")
 
