@@ -12,7 +12,7 @@ python nexora.py train training.txt --hidden 8 --heads 4 --kv-heads 2 --context 
 
 The head width must be even for RoPE. New checkpoints use format v6. Existing v4 legacy and v5 modern multi-head checkpoints load with their original dimensions.
 
-## Training controls
+## Dataset preparation\n\nUse `TokenDataset(tokens, sequence_length)` to sample aligned input/next-token target windows. Pass a seeded `random.Random` instance to `sample_batch` for reproducible batches. `split_tokens(tokens, validation_fraction=0.1)` preserves token order and reserves the final contiguous segment for held-out validation; do not train on that segment.\n\n## Training controls
 
 ~~~sh
 python nexora.py train training.txt --batch-size 2 --accumulation-steps 4 --grad-clip 1.0 --schedule cosine --warmup-steps 10 --min-lr 0.0001
