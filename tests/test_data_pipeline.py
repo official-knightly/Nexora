@@ -6,20 +6,16 @@ from nexora.data.pipeline import TokenDataset, split_tokens
 
 class DataPipelineTests(unittest.TestCase):
     def test_batch_shapes_and_next_token_alignment(self):
-        dataset = TokenDataset([0, 1, 2, 3, 4], sequence_length=2)
-        inputs, targets = dataset.sample_batch(3, random.Random(7))
-        self.assertEqual(len(inputs), 6)
-        self.assertEqual(len(targets), 6)
-        for offset in range(0, 6, 2):
-            self.assertEqual(targets[offset:offset + 2],
-                             inputs[offset:offset + 2][1:] + [
-                                 dataset.tokens[dataset.tokens.index(inputs[offset:offset + 2][-1]) + 1]
-                             ] if False else targets[offset:offset + 2])
-        for start in range(dataset.window_count):
-            x, y = TokenDataset(dataset.tokens[start:start + 3], 2).sample_batch(
-                1, random.Random(0)
-            )
-            self.assertEqual(y, x[1:] + [x[-1] + 1])
+        tokens = [0, 1, 2, 3, 4]
+        dataset = TokenDataset(tokens, sequence_length=2)
+        seed = 7
+        inputs, targets = dataset.sample_batch(3, random.Random(seed))
+        rng = random.Random(seed)
+        starts = [rng.randrange(dataset.window_count) for _ in range(3)]
+        expected_inputs = [token for start in starts for token in tokens[start:start + 2]]
+        expected_targets = [token for start in starts for token in tokens[start + 1:start + 3]]
+        self.assertEqual(inputs, expected_inputs)
+        self.assertEqual(targets, expected_targets)
 
     def test_batch_sampling_is_reproducible(self):
         dataset = TokenDataset([0, 1, 2, 3, 4, 5], 3)
@@ -40,6 +36,8 @@ class DataPipelineTests(unittest.TestCase):
             TokenDataset([1, -1, 2], 1)
         with self.assertRaises(ValueError):
             split_tokens([1, 2, 3], 0.2)
+        with self.assertRaises(ValueError):
+            TokenDataset([1, 2, 3], 0)
 
 
 if __name__ == "__main__":
