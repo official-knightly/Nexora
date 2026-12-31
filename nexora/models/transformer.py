@@ -245,8 +245,8 @@ class Nexora:
         if len(tokens) < 2:
             raise ValueError("Need at least two tokens")
         sequence_length = min(self.context, len(tokens) - 1)
-        steps_per_epoch = max(1, math.ceil((len(tokens) - 1) /
-                                           (batch_size * sequence_length)))
+        dataset = TokenDataset(tokens, sequence_length)
+        steps_per_epoch = max(1, math.ceil(dataset.window_count / batch_size))
         updates_per_epoch = math.ceil(steps_per_epoch / accumulation_steps)
         total_updates = epochs * updates_per_epoch
         first_moments = [[0.0] * len(t.data) for t in self._weight_tensors]
