@@ -32,9 +32,14 @@ class Nexora:
     This is a CPU reference implementation built only from the Python standard
     library. It uses Nexora's own tensor/autodiff code, not pretrained weights.
     """
-    def __init__(self, chars, hidden=8, context=8, heads=2, layers=1, seed=42):
+    def __init__(self, chars, hidden=8, context=8, heads=2, layers=1, seed=42, architecture="modern"):
         if not chars or hidden < 1 or context < 1 or heads < 1 or hidden % heads or layers < 1:
             raise ValueError("Invalid model dimensions; hidden must be divisible by heads.")
+        if architecture not in ("modern", "legacy"):
+            raise ValueError("Unknown architecture")
+        if architecture == "modern" and (hidden // heads) % 2:
+            raise ValueError("RoPE requires an even head width")
+        self.architecture = architecture
         self.chars = list(chars)
         self.ids = {char: index for index, char in enumerate(self.chars)}
         if len(self.ids) != len(self.chars):
@@ -58,7 +63,7 @@ class Nexora:
             return tensor
 
         self.token = matrix(len(self.chars), hidden)
-        self.position = matrix(context, hidden)
+        self.position = matrix(context, hidden) if architecture == "legacy" else None
         self.blocks = []
         for _ in range(layers):
             self.blocks.append([
@@ -69,13 +74,16 @@ class Nexora:
                 matrix(hidden, 2 * hidden),   # feed-forward input
                 matrix(2 * hidden, hidden),   # feed-forward output
             ])
+            if architecture == "modern":
+                self.blocks[-1].append(matrix(hidden, 2 * hidden))  # SwiGLU gate
 
         self.norms = []
         for _ in range(layers):
-            self.norms.append((
-                vector(hidden, 1.0), vector(hidden, 0.0),
-                vector(hidden, 1.0), vector(hidden, 0.0),
-            ))
+            if architecture == "legacy":
+                self.norms.append((vector(hidden, 1.0), vector(hidden, 0.0),
+                                   vector(hidden, 1.0), vector(hidden, 0.0)))
+            else:
+                self.norms.append((vector(hidden, 1.0), vector(hidden, 1.0)))
         self.output = matrix(hidden, len(self.chars))
 
     @property
@@ -120,14 +128,22 @@ class Nexora:
             raise ValueError("Input token is outside the vocabulary.")
 
         position_ids = [index % sequence_length for index in range(len(input_tokens))]
-        x = self.token.gather_rows(input_tokens) + self.position.gather_rows(position_ids)
+        x = self.token.gather_rows(input_tokens)
+        if self.architecture == "legacy":
+            x = x + self.position.gather_rows(position_ids)
         head_width = self.hidden // self.heads
 
         for block, norms in zip(self.blocks, self.norms):
-            wq, wk, wv, wo, w1, w2 = block
-            gain1, bias1, gain2, bias2 = norms
-            normalized = x.layer_norm_rows(gain1, bias1)
+            wq, wk, wv, wo, w1, w2 = block[:6]
+            if self.architecture == "legacy":
+                gain1, bias1, gain2, bias2 = norms
+                normalized = x.layer_norm_rows(gain1, bias1)
+            else:
+                gain1, gain2 = norms
+                normalized = x.rms_norm_rows(gain1)
             q, k, v = normalized @ wq, normalized @ wk, normalized @ wv
+            if self.architecture == "modern":
+                q, k = q.rope(position_ids, self.heads), k.rope(position_ids, self.heads)
 
             head_outputs = []
             for head in range(self.heads):
@@ -140,7 +156,11 @@ class Nexora:
 
             attention = Tensor.concat_cols(head_outputs) @ wo
             residual = x + attention
-            feed_forward = (residual.layer_norm_rows(gain2, bias2) @ w1).tanh() @ w2
+            if self.architecture == "legacy":
+                feed_forward = (residual.layer_norm_rows(gain2, bias2) @ w1).tanh() @ w2
+            else:
+                normed = residual.rms_norm_rows(gain2)
+                feed_forward = ((normed @ w1).silu() * (normed @ block[6])) @ w2
             x = residual + feed_forward
 
         return x
@@ -218,7 +238,7 @@ class Nexora:
 
     def save(self, path):
         payload = dict(
-            version=4, chars=self.chars, merges=self.tokenizer.merges,
+            version=5, architecture=self.architecture, chars=self.chars, merges=self.tokenizer.merges,
             hidden=self.hidden, context=self.context, heads=self.heads,
             layers=self.layers, weights=self.weights,
         )
@@ -227,10 +247,11 @@ class Nexora:
     @classmethod
     def load(cls, path):
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        if data.get("version") != 4:
+        if data.get("version") not in (4, 5):
             raise ValueError("Incompatible checkpoint; retrain with this version.")
         model = cls(data["chars"], data["hidden"], data["context"],
-                    data["heads"], data["layers"])
+                    data["heads"], data["layers"],
+                    architecture="legacy" if data["version"] == 4 else data["architecture"])
         model.tokenizer = Tokenizer(data["chars"], data["merges"])
         model._set_weights(data["weights"])
         return model
