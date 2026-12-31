@@ -375,7 +375,7 @@ class Nexora:
             probabilities = [math.exp((value - peak) / temperature) for value in logits.data]
             tokens.append(self.rng.choices(range(len(probabilities)), weights=probabilities)[0])
             if cache is not None and step + 1 < length:
-                cache.append(tokens[-1])
+                cache.append(tokens[-1], check_weights=False)
         return self.tokenizer.decode(tokens)
 
     def save(self, path):
@@ -431,10 +431,12 @@ class KVCache:
             self._step(token)
         return self.logits
 
-    def append(self, token):
+    def append(self, token, *, check_weights=True):
+        """Append a token; generation may skip weight checks while weights are fixed."""
         if type(token) is not int or not 0 <= token < len(self.model.chars):
             raise ValueError("Invalid token")
-        if self._weights != tuple(self.model.weights) or len(self.tokens) >= self.model.context:
+        if ((check_weights and self._weights != tuple(self.model.weights))
+                or len(self.tokens) >= self.model.context):
             return self.prefill(self.tokens + [token])
         self._step(token)
         return self.logits
