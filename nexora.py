@@ -25,6 +25,10 @@ def main():
     g.add_argument("prompt")
     g.add_argument("--length",type=int,default=100)
     g.add_argument("--temperature",type=float,default=1.)
+    g.add_argument("--top-k",type=int,default=0)
+    g.add_argument("--top-p",type=float,default=1.0)
+    g.add_argument("--repetition-penalty",type=float,default=1.0)
+    g.add_argument("--seed",type=int,default=None)
     b = sub.add_parser("benchmark")
     b.add_argument("prompt")
     b.add_argument("--steps",type=int,default=100)
@@ -51,7 +55,8 @@ def main():
                 validation_text=validation_text, checkpoint_path=args.checkpoint,
             )
         elif args.command == "generate":
-            print(Nexora.load(args.checkpoint).generate(args.prompt,args.length,args.temperature))
+            print(Nexora.load(args.checkpoint).generate(args.prompt,args.length,args.temperature,
+                top_k=args.top_k, top_p=args.top_p, repetition_penalty=args.repetition_penalty, seed=args.seed))
         else:
             from nexora.inference.benchmark import benchmark_inference
             model = Nexora.load(args.checkpoint)
