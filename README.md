@@ -1,6 +1,6 @@
 # Nexora AI
 
-**Version:** 0.7.0
+**Version:** 0.8.0
 
 A from-scratch experimental causal transformer in pure Python (3.10+). No pretrained weights, external AI APIs or third-party ML libraries. The CLI remains separate from the brain.
 
@@ -18,6 +18,19 @@ A from-scratch experimental causal transformer in pure Python (3.10+). No pretra
 - Adam optimizer with warmup and cosine, linear or constant learning-rate schedules
 - Character/BPE-style tokenizer trained on your own text
 - JSON checkpoints with legacy v4/v5 loading support; new checkpoints use v6
+
+## Generation controls (v0.8)
+
+```sh
+python nexora.py generate "Hello" --length 50 --temperature 0.8 --top-k 20 --top-p 0.9 --repetition-penalty 1.2 --seed 42
+```
+
+Temperature 0 selects the highest adjusted logit (greedy decoding).
+Top-k 0 disables the candidate limit; top-p 1 disables nucleus filtering.
+The repetition penalty defaults to 1 (off) and applies to tokens in the
+current context window. A seed makes sampling reproducible for the same
+checkpoint and prompt. Defaults preserve the previous sampling behavior.
+These controls change decoding, not the model's learned knowledge.
 
 ## Data pipeline
 
