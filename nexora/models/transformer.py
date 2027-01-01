@@ -362,20 +362,31 @@ class Nexora:
         """Create an inference-only KV cache. Rebuilds on weight changes or window rollover."""
         return KVCache(self)
 
-    def generate(self, prompt, length=100, temperature=1.0):
-        if not prompt or not math.isfinite(temperature) or temperature <= 0 or length < 0:
-            raise ValueError("Prompt must use training characters; invalid generation settings.")
+    def generate(self, prompt, length=100, temperature=1.0, *, top_k=0,
+                 top_p=1.0, repetition_penalty=1.0, seed=None):
+        """Generate text with optional sampling filters and a local random seed."""
+        from nexora.inference.sampling import sample_token
+        import random
+        if (not prompt or type(length) is not int or length < 0
+                or not math.isfinite(temperature) or temperature < 0
+                or type(top_k) is not int or top_k < 0
+                or not math.isfinite(top_p) or not 0 < top_p <= 1
+                or not math.isfinite(repetition_penalty) or repetition_penalty < 1):
+            raise ValueError("Invalid prompt or generation settings.")
         tokens = self.tokenizer.encode(prompt)
+        if not tokens:
+            raise ValueError("Prompt must contain at least one token.")
+        rng = self.rng if seed is None else random.Random(seed)
         cache = self.new_cache() if self.architecture == "modern" else None
-        if cache is not None:
+        if cache is not None and length:
             cache.prefill(tokens[-self.context:])
         for step in range(length):
             logits = cache.logits if cache is not None else self.forward(tokens[-self.context:])
-            peak = max(logits.data)
-            probabilities = [math.exp((value - peak) / temperature) for value in logits.data]
-            tokens.append(self.rng.choices(range(len(probabilities)), weights=probabilities)[0])
+            token = sample_token(logits.data, rng, temperature, top_k, top_p,
+                                 repetition_penalty, tokens[-self.context:])
+            tokens.append(token)
             if cache is not None and step + 1 < length:
-                cache.append(tokens[-1], check_weights=False)
+                cache.append(token, check_weights=False)
         return self.tokenizer.decode(tokens)
 
     def save(self, path):
